@@ -6,9 +6,14 @@ import { userOut } from "./auth.js";
 export default function memberRoutes(app, ctx) {
   const { db, needUser, entitlements, publishedLocatorIds, publicProperty } = ctx;
 
-  // The account page: who you are, your plan, what it includes and how much of it you're using.
+  // The account page: who you are, your plan, what it includes, how much of it you're using, and receipts.
   app.get("/api/account", needUser, async (req, res) => {
-    res.json({ user: userOut(req.user), membership: await entitlements.summary(req.user) });
+    const invoices = await db.all(`select id, amount_paid, amount_due, currency, status, paid_at, created_at, hosted_invoice_url from invoices
+      where user_id = ? and status in ('paid', 'open') order by created_at desc limit 12`, req.user.id);
+    res.json({
+      user: userOut(req.user), membership: await entitlements.summary(req.user),
+      invoices: invoices.map((i) => ({ id: i.id, amount: i.status === "paid" ? i.amount_paid : i.amount_due, currency: i.currency, status: i.status, paidAt: i.paid_at, createdAt: i.created_at, url: i.hosted_invoice_url })),
+    });
   });
 
   app.get("/api/favourites", needUser, async (req, res) => {

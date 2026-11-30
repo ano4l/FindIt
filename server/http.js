@@ -28,6 +28,8 @@ export const emailOk = (e) => {
   const labels = domain.split(".");
   return labels.length >= 2 && labels.every((label) => label.length > 0 && label.length <= 63 && /^[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?$/i.test(label)) && /^[A-Z]{2,}$/i.test(labels.at(-1));
 };
+// A path on this site to return to after signing in or confirming an email ("" if it isn't one).
+export const safePath = (p) => (typeof p === "string" && p.length <= 300 && /^\/(?![/\\])\S*$/.test(p) ? p : "");
 export const urlOk = (u, allowRelative = false) => {
   if (!u) return true;
   if (allowRelative && /^\/(assets|uploads)\/[\w./-]+$/.test(u) && !u.includes("..")) return true;

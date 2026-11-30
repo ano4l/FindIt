@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Bell, Check, Circle, ExternalLink, Eye, EyeOff, House, ListChecks, LogOut, Search, Shield, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Bell, Check, Circle, ExternalLink, Eye, EyeOff, House, ListChecks, LogOut, Search, Shield, Sparkles } from "lucide-react";
 import { AVAILABILITY, isStaff, money } from "../shared/catalog.js";
-import { BENEFITS, benefitText } from "../shared/plans.js";
+import { BENEFITS, PLANS, benefitText } from "../shared/plans.js";
+import { openBillingPortal, perMonth, price, startCheckout } from "./pricing.jsx";
 import { api, formatDate } from "./api.js";
 import { Freshness, Link } from "./ui.jsx";
 import "./workspace.css";
@@ -70,7 +71,7 @@ function PasswordField({ label, rules = false, ...props }) {
 
 /* ---------------------------------------------------------------- Auth */
 // view: signin | signup | forgot | reset | verify | resend | notice
-export function AuthScreen({ mode, token, emailOn = true, onMode, onHome, onSignedIn }) {
+export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, onHome, onSignedIn }) {
   // A confirm or reset address opened without its token can't do anything, so it goes straight to the
   // screen where a new link can be requested instead of waiting forever.
   const broken = !token && (mode === "verify" || mode === "reset");
@@ -102,7 +103,7 @@ export function AuthScreen({ mode, token, emailOn = true, onMode, onHome, onSign
     setBusy(true); setError(""); setNotice("");
     try {
       if (view === "signup") {
-        const r = await api.signup({ name: f.name, email: f.email, password: f.password });
+        const r = await api.signup({ name: f.name, email: f.email, password: f.password, next: next || undefined });
         // While confirmation emails are switched off the new account is signed in straight away.
         if (r.user) { onSignedIn(r.user); return; }
         setNotice(r.message); setView("notice");
@@ -220,6 +221,7 @@ function SavedRow({ image, title, sub, meta, children }) {
 // Where a plan comes from, in words: "Free plan", "Given by the FindIt team until Mar 1, 2027", …
 function planSource(m) {
   if (m.source === "grant") return m.expiresAt ? `Given by the FindIt team until ${formatDate(m.expiresAt)}` : "Given by the FindIt team, with no end date";
+  if (m.source === "subscription") return "Paid yearly by card";
   return "No payment needed";
 }
 
@@ -247,6 +249,7 @@ function OverviewSection({ user, membership, savedCount, savedLoading, onOpen })
             : <>
               <h2 id="plan-heading">{m.planName}</h2>
               <p className="account-muted">{planSource(m)}</p>
+              {subscriptionLine(m.subscription) && <p className={`plan-status${m.subscription.pastDue ? " is-warn" : ""}`}>{subscriptionLine(m.subscription).text}</p>}
               {!m.limitsOn && !isStaff(user.role) && <p className="plan-beta"><Sparkles size={14} /> During the beta every feature is free to use. Paid plans start at launch.</p>}
               {isStaff(user.role) && <p className="plan-beta"><Shield size={14} /> Staff accounts aren’t limited by a plan.</p>}
               <Link className="link-button" href="/account/membership">What your plan includes <ArrowRight size={13} /></Link>
@@ -324,18 +327,100 @@ function SavedSection({ saved, savedError, savedLoading, onUnsave, onOpen }) {
 // Benefits shown on the membership page, in the order a member cares about them.
 const SHOWN_BENEFITS = ["favourites", "savedSearches", "alerts", "shortlists", "shareLinks", "map", "assistantMessages"];
 
-function MembershipSection({ user, membership, onOpen }) {
+// The state of a member's subscription in one line, or null when there's nothing to say.
+function subscriptionLine(sub) {
+  if (!sub) return null;
+  if (sub.pastDue) return { tone: "warn", text: `Your last payment for ${sub.planName} didn’t go through. Stripe will try again; update your card to keep your plan.` };
+  if (sub.endsAt) return { tone: "", text: `${sub.planName} was cancelled and ends on ${formatDate(sub.endsAt)}. You can turn renewal back on in billing until then.` };
+  if (sub.renewsAt) return { tone: "", text: `${sub.planName} renews automatically on ${formatDate(sub.renewsAt)}.` };
+  if (sub.endedAt) return { tone: "", text: `Your ${sub.planName} membership ended on ${formatDate(sub.endedAt)}. Everything you saved is still here.` };
+  return null;
+}
+const amount = (cents, currency = "usd") => (cents / 100).toLocaleString("en-US", { style: "currency", currency: currency.toUpperCase() });
+
+// Back from Stripe Checkout: confirms the payment with the server, which reads it from Stripe directly.
+function useCheckoutReturn(params, onDone) {
+  const sessionId = params.get("checkout") === "success" ? params.get("session_id") : null;
+  const [state, setState] = useState(sessionId ? { status: "checking" } : null);
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    let live = true, tries = 0;
+    const check = async () => {
+      try {
+        const r = await api.billing.confirm(sessionId);
+        if (!live) return;
+        if (r.status === "complete") {
+          setState({ status: "done", planName: r.membership.planName });
+          window.history.replaceState(null, "", "/account/membership");
+          onDone();
+          return;
+        }
+        if (++tries < 5) setTimeout(check, 2000); else setState({ status: "slow" });
+      } catch (e) { if (live) setState({ status: "error", error: e.message }); }
+    };
+    check();
+    return () => { live = false; };
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return state;
+}
+
+function MembershipSection({ user, membership, invoices, billingOn, params, onPlanChange }) {
   const m = membership.data;
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const returned = useCheckoutReturn(params, onPlanChange);
   if (membership.error) return <p className="form-error" role="alert">We couldn’t load your plan. {membership.error}</p>;
   if (!m) return <p role="status">Loading your plan…</p>;
+  const act = async (what) => {
+    setBusy(what); setError("");
+    const problem = what === "portal" ? await openBillingPortal() : await startCheckout(what);
+    if (problem) { setError(problem); setBusy(""); }
+  };
+  const line = subscriptionLine(m.subscription);
+  const paying = m.subscription && !m.subscription.endedAt;
+  // ?plan= is the plan someone picked (on the pricing page, or an upgrade prompt) before arriving here.
+  const wanted = PLANS[params.get("plan")];
+  const offer = wanted && wanted.code !== "free" && wanted.code !== m.plan && !paying && !isStaff(user.role) && !returned ? wanted : null;
+  const teamTopic = `/contact?topic=${encodeURIComponent("Team or Enterprise plan")}`;
   return (
     <>
+      {returned?.status === "checking" && <p className="form-ok" role="status">Confirming your payment with Stripe…</p>}
+      {returned?.status === "done" && <p className="form-ok" role="status">Payment received. Welcome to {returned.planName}! Stripe will email you a receipt.</p>}
+      {returned?.status === "slow" && <p className="form-ok" role="status">Your payment is still being confirmed. Your new plan will show here within a few minutes; there’s no need to pay again.</p>}
+      {returned?.status === "error" && <p className="form-error" role="alert">We couldn’t confirm your payment just now. {returned.error} If you were charged, your plan will appear here shortly.</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+
+      {offer && (
+        <section className="account-card plan-offer" aria-labelledby="offer-heading">
+          <span className="account-overline">You picked</span>
+          <h2 id="offer-heading">{offer.name} · {price(offer.price)}/year</h2>
+          {offer.sale === "contact" ? <>
+            <p className="account-muted">{offer.name} is arranged with our team, who set up an account for each person and invoice once a year.</p>
+            <Link className="button button-dark" href={teamTopic}>Talk to us <ArrowRight size={15} /></Link>
+          </> : billingOn ? <>
+            <p className="account-muted">{perMonth(offer.price)}, billed yearly. You’ll pay on Stripe’s secure checkout page and come straight back here.</p>
+            <button className="button button-dark" onClick={() => act(offer.code)} disabled={!!busy} aria-busy={busy === offer.code}>{busy === offer.code ? "Opening checkout…" : "Continue to payment"} <ArrowRight size={15} /></button>
+          </> : <p className="account-muted">Online payment starts at launch. Until then every feature is free to use.</p>}
+        </section>
+      )}
+
       <section className="account-card plan-card" aria-labelledby="membership-heading">
         <span className="account-overline">Current plan</span>
         <h2 id="membership-heading">{m.planName}</h2>
         <p className="account-muted">{planSource(m)}</p>
+        {line && <p className={`plan-status${line.tone ? ` is-${line.tone}` : ""}`}>{line.tone === "warn" && <AlertTriangle size={15} aria-hidden="true" />} {line.text}</p>}
         {!m.limitsOn && !isStaff(user.role) && <p className="plan-beta"><Sparkles size={14} /> During the beta every feature is free to use, whatever your plan. Paid plans and online payment start at launch.</p>}
+        <div className="account-card-actions">
+          {m.hasBilling && billingOn && (
+            <button className={`button${m.subscription?.pastDue ? " button-dark" : ""}`} onClick={() => act("portal")} disabled={!!busy} aria-busy={busy === "portal"}>
+              {busy === "portal" ? "Opening billing…" : m.subscription?.pastDue ? "Update payment" : "Manage billing"} <ExternalLink size={13} />
+            </button>
+          )}
+          {!isStaff(user.role) && <Link className={`button${m.hasBilling && billingOn ? "" : " button-dark"}`} href="/pricing">{m.plan === "free" ? "See plans" : "Compare plans"}</Link>}
+        </div>
+        {m.hasBilling && billingOn && <p className="account-muted plan-footnote">Billing opens Stripe’s secure page, where you can change your card, switch plans, download receipts or cancel.</p>}
       </section>
+
       <h2 className="account-h2-gap">What {m.planName} includes</h2>
       <div className="table-wrap">
         <table className="staff-table plan-table">
@@ -347,10 +432,24 @@ function MembershipSection({ user, membership, onOpen }) {
         </table>
       </div>
       <p className="account-muted plan-footnote">Some of these features are still being built. Team and Enterprise plans are arranged with the FindIt team.</p>
-      <div className="account-card-actions">
-        <button className="button button-dark" onClick={() => onOpen("/pricing")}>Compare plans</button>
-        <button className="button" onClick={() => onOpen("/contact?topic=Account%20help")}>Ask about Team or Enterprise</button>
-      </div>
+
+      {invoices.length > 0 && <>
+        <h2 className="account-h2-gap">Payments</h2>
+        <ul className="invoice-list">
+          {invoices.map((i) => (
+            <li key={i.id}>
+              <span>{formatDate(i.paidAt || i.createdAt)}</span>
+              <strong>{amount(i.amount || 0, i.currency)}</strong>
+              <span className={`invoice-status is-${i.status}`}>{i.status === "paid" ? "Paid" : "Payment due"}</span>
+              {i.url && <a className="link-button" href={i.url} target="_blank" rel="noopener noreferrer">{i.status === "paid" ? "Receipt" : "Pay now"} <ExternalLink size={12} /></a>}
+            </li>
+          ))}
+        </ul>
+      </>}
+
+      {!["team", "enterprise"].includes(m.plan) && !isStaff(user.role) && (
+        <p className="account-muted plan-footnote">Buying for a team or company? <Link className="text-link" href={teamTopic}>Ask about Team and Enterprise plans</Link>.</p>
+      )}
     </>
   );
 }
@@ -385,15 +484,20 @@ function SettingsSection({ user }) {
   );
 }
 
-export function MemberAccount({ user, section = "overview", saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
+export function MemberAccount({ user, section = "overview", search = "", billingOn = false, onPlanChange = () => {}, saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
   const [membership, setMembership] = useState({ data: null, error: "" });
+  const [invoices, setInvoices] = useState([]);
+  const [reload, setReload] = useState(0);
+  const params = new URLSearchParams(search);
   const title = ACCOUNT_SECTIONS.find(([key]) => key === section)?.[2] || "Overview";
   useEffect(() => { document.title = `${section === "overview" ? "My account" : title} · FindIt HTX`; }, [section, title]);
   useEffect(() => {
     let live = true;
-    api.account().then((r) => live && setMembership({ data: r.membership, error: "" })).catch((e) => live && setMembership({ data: null, error: e.message }));
+    api.account().then((r) => { if (live) { setMembership({ data: r.membership, error: "" }); setInvoices(r.invoices || []); } })
+      .catch((e) => live && setMembership({ data: null, error: e.message }));
     return () => { live = false; };
-  }, [user.id]);
+  }, [user.id, reload]);
+  const planChanged = () => { setReload((n) => n + 1); onPlanChange(); };
   const savedCount = saved.properties.length + saved.locators.length;
   return (
     <main className="account-page">
@@ -416,7 +520,7 @@ export function MemberAccount({ user, section = "overview", saved, savedError = 
         </nav>
         {section === "overview" && <OverviewSection user={user} membership={membership} savedCount={savedCount} savedLoading={savedLoading} onOpen={onOpen} />}
         {section === "saved" && <SavedSection saved={saved} savedError={savedError} savedLoading={savedLoading} onUnsave={onUnsave} onOpen={onOpen} />}
-        {section === "membership" && <MembershipSection user={user} membership={membership} onOpen={onOpen} />}
+        {section === "membership" && <MembershipSection user={user} membership={membership} invoices={invoices} billingOn={billingOn} params={params} onPlanChange={planChanged} />}
         {section === "settings" && <SettingsSection user={user} />}
       </section>
     </main>
