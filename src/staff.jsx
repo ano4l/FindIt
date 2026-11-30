@@ -3,14 +3,15 @@ import { AlertTriangle, Check, ExternalLink, LogOut, Plus } from "lucide-react";
 import { AVAILABILITY, isStale, money } from "../shared/catalog.js";
 import { EMPTY_PROPERTY, ListingFields, formBody, toForm } from "./listing-form.jsx";
 import { ProvidersTab, ReviewTab } from "./staff-review.jsx";
+import { BusinessTab, MembersTab, QualityTab, SystemTab } from "./staff-tools.jsx";
 import { api, formatDate, daysAgo } from "./api.js";
 import { Brand } from "./account.jsx";
 import { Freshness, Link } from "./ui.jsx";
 import "./workspace.css";
 import "./account.css";
 
-const TABS = ["Listings", "Review", "Providers", "Locators", "Reports", "Messages", "Activity"];
-const ACTION_LABEL = { approved: "Approved", rejected: "Rejected", submitted: "Submitted", applied: "Applied", claimed: "Asked to manage", suspended: "Suspended", trusted: "Trusted", untrusted: "No longer trusted", created: "Created", edited: "Edited", published: "Published", hid: "Hid", removed: "Removed", availability: "Updated availability", uploaded: "Uploaded", resolved: "Resolved", dismissed: "Dismissed", reopened: "Reopened", admin: "Became admin" };
+const TABS = ["Listings", "Review", "Providers", "Members", "Quality", "Locators", "Reports", "Messages", "Activity", "Business", "System"];
+const ACTION_LABEL = { "granted plan": "Gave a plan", "ended plan": "Ended a plan", reactivated: "Reactivated", "signed out": "Signed out everywhere", "changed role": "Changed role", "not a duplicate": "Not a duplicate", noted: "Added a note", subscription: "Subscription", "deleted account": "Deleted account", "started checkout": "Started checkout", approved: "Approved", rejected: "Rejected", submitted: "Submitted", applied: "Applied", claimed: "Asked to manage", suspended: "Suspended", trusted: "Trusted", untrusted: "No longer trusted", created: "Created", edited: "Edited", published: "Published", hid: "Hid", removed: "Removed", availability: "Updated availability", uploaded: "Uploaded", resolved: "Resolved", dismissed: "Dismissed", reopened: "Reopened", admin: "Became admin" };
 
 export function StaffConsole({ user, onHome, onSignOut }) {
   const [tab, setTab] = useState("Listings");
@@ -32,7 +33,9 @@ export function StaffConsole({ user, onHome, onSignOut }) {
     try { const r = await fn(); refreshSummary(); if (message) flash(message); return r ?? true; }
     catch (e) { setError(e.message); return null; }
   };
-  const ctx = { run, flash, setError };
+  const ctx = { run, flash, setError, user };
+  // Business totals are for admins only.
+  const tabs = TABS.filter((t) => t !== "Business" || user.role === "admin");
 
   return (
     <main className="staff-page">
@@ -57,7 +60,7 @@ export function StaffConsole({ user, onHome, onSignOut }) {
           <p className="staff-notice" role="note"><AlertTriangle size={15} /> <span><strong>Email is switched off.</strong> New accounts aren’t asked to confirm their address, password reset emails can’t be sent, and contact-form messages only appear in the Messages tab. Add an email provider (RESEND_API_KEY) to turn email on.</span></p>
         )}
         <div className="staff-tabs" role="tablist">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setError(""); }}>
               {t}
               {t === "Reports" && reportCount > 0 && <span className="tab-count">{reportCount}<span className="visually-hidden"> open</span></span>}
@@ -72,6 +75,10 @@ export function StaffConsole({ user, onHome, onSignOut }) {
         {tab === "Listings" && <ListingsTab {...ctx} />}
         {tab === "Review" && <ReviewTab {...ctx} />}
         {tab === "Providers" && <ProvidersTab {...ctx} />}
+        {tab === "Members" && <MembersTab {...ctx} />}
+        {tab === "Quality" && <QualityTab {...ctx} />}
+        {tab === "Business" && <BusinessTab {...ctx} />}
+        {tab === "System" && <SystemTab {...ctx} />}
         {tab === "Locators" && <LocatorsTab {...ctx} />}
         {tab === "Reports" && <ReportsTab {...ctx} />}
         {tab === "Messages" && <MessagesTab {...ctx} />}
@@ -95,6 +102,7 @@ function ListingsTab({ run, setError }) {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState(null); // null | "new" | id
   const [failed, setFailed] = useState(false);
+  const [picked, setPicked] = useState(() => new Set());
   const load = () => { setFailed(false); return api.admin.properties().then((r) => setRows(r.properties)).catch((e) => { setFailed(true); setError(e.message); }); };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -104,9 +112,19 @@ function ListingsTab({ run, setError }) {
   const shown = rows.filter((r) => (filter === "all" || (filter === "attention" ? r.status === "published" && needsAttention(r) : r.status === filter))
     && (!needle || `${r.name} ${r.neighborhood} ${r.zip} ${r.address}`.toLowerCase().includes(needle)));
   const act = async (fn, msg) => { if (await run(fn, msg)) load(); };
+  const pick = (id, on) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const bulk = async (action) => { if (await run(() => api.admin.bulk([...picked], action), action === "hide" ? "Listings hidden." : "Availability confirmed for the selected listings.")) { setPicked(new Set()); load(); } };
 
   return (
     <>
+      {picked.size > 0 && (
+        <div className="bulk-bar" role="region" aria-label="Selected listings">
+          <strong>{picked.size} selected</strong>
+          <button className="button button-small" onClick={() => bulk("checked")}>Mark checked today</button>
+          <button className="button button-small danger-button" onClick={() => window.confirm(`Hide ${picked.size} listing${picked.size === 1 ? "" : "s"}?`) && bulk("hide")}>Hide</button>
+          <button className="link-button" onClick={() => setPicked(new Set())}>Clear</button>
+        </div>
+      )}
       <div className="staff-toolbar">
         <div className="staff-toolbar-left">
           <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter listings">
@@ -122,12 +140,13 @@ function ListingsTab({ run, setError }) {
       {shown.length === 0 ? <p className="account-empty">No listings match.</p> : (
         <div className="table-wrap">
           <table className="staff-table">
-            <thead><tr><th>Listing</th><th>Availability</th><th>Status</th><th>Source</th><th>Last updated</th><th>Actions</th></tr></thead>
+            <thead><tr><th><input type="checkbox" aria-label="Select all shown" checked={shown.length > 0 && shown.every((r) => picked.has(r.id))} onChange={(e) => setPicked(e.target.checked ? new Set(shown.map((r) => r.id)) : new Set())} /></th><th>Listing</th><th>Availability</th><th>Status</th><th>Source</th><th>Last updated</th><th>Actions</th></tr></thead>
             <tbody>
               {shown.map((r) => {
                 const stale = isStale(r.availabilityCheckedAt);
                 return (
                   <tr key={r.id}>
+                    <td><input type="checkbox" aria-label={`Select ${r.name}`} checked={picked.has(r.id)} onChange={(e) => pick(r.id, e.target.checked)} /></td>
                     <td>
                       <strong>{r.name}</strong><br /><small>{[r.neighborhood, r.zip].filter(Boolean).join(" · ") || "No location"}</small>
                       <div className="row-flags">
@@ -352,6 +371,7 @@ function ReportsTab({ run, setError }) {
                   <strong>{r.targetName}</strong> <span className={`pill pill-${r.targetStatus}`}>{r.targetStatus}</span>
                   <p>{r.reason}{r.details ? ` — ${r.details}` : ""}</p>
                   <small>{formatDate(r.createdAt)} · {r.reporter || "Visitor"}{r.resolvedAt ? ` · closed ${formatDate(r.resolvedAt)}` : ""}</small>
+                  <ReportNote report={r} run={run} />
                 </div>
                 <div className="row-actions">
                   {r.targetStatus === "published" && <a className="row-link" href={`/${isProperty ? "apartments" : "locators"}/${encodeURIComponent(r.targetId)}`} target="_blank" rel="noopener noreferrer">View <ExternalLink size={11} /></a>}
@@ -367,6 +387,20 @@ function ReportsTab({ run, setError }) {
         </ul>
       )}
     </>
+  );
+}
+
+// Staff's own follow-up note on a report.
+function ReportNote({ report, run }) {
+  const [note, setNote] = useState(report.staffNote || "");
+  const [saved, setSaved] = useState(report.staffNote || "");
+  const save = async () => { if (await run(() => api.admin.reportNote(report.id, note), "Note saved.")) setSaved(note); };
+  return (
+    <div className="report-note">
+      <label className="visually-hidden" htmlFor={`note-${report.id}`}>Staff note</label>
+      <input id={`note-${report.id}`} value={note} maxLength={1000} placeholder="Staff note (only staff see this)" onChange={(e) => setNote(e.target.value)} />
+      {note !== saved && <button className="button button-small" onClick={save}>Save note</button>}
+    </div>
   );
 }
 
@@ -425,7 +459,7 @@ function ActivityTab({ setError }) {
             <td>{formatDate(a.at)}<br /><small>{new Date(a.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</small></td>
             <td>{a.by || "Unknown"}</td>
             <td>{ACTION_LABEL[a.action] || a.action}</td>
-            <td><small>{{ property: "Listing", locator: "Locator", report: "Report", photo: "Photo", account: "Account", message: "Message" }[a.targetType] || a.targetType}</small><br />{a.targetName}</td>
+            <td><small>{{ property: "Listing", locator: "Locator", report: "Report", photo: "Photo", account: "Account", message: "Message", provider: "Provider", submission: "Provider change", claim: "Listing request" }[a.targetType] || a.targetType}</small><br />{a.targetName}</td>
             <td><small>{a.detail}</small></td>
           </tr>
         ))}</tbody>

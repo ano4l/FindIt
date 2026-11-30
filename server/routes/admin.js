@@ -131,7 +131,7 @@ export default function adminRoutes(app, ctx) {
           targetName: property ? r.property_name : r.locator_name, targetStatus: property ? r.property_status : r.locator_status,
           // Kept for older clients.
           locatorId: r.locator_id, locatorName: r.locator_name, locatorStatus: r.locator_status,
-          reason: r.reason, details: r.details, status: r.status, reporter: r.reporter_email, createdAt: r.created_at, resolvedAt: r.resolved_at,
+          reason: r.reason, details: r.details, status: r.status, staffNote: r.staff_note || "", reporter: r.reporter_email, createdAt: r.created_at, resolvedAt: r.resolved_at,
         };
       }),
     });

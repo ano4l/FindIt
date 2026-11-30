@@ -990,6 +990,31 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
   .staff-table.diff-table th[scope="row"] { width: auto; white-space: normal; }
 }
 
+/* ---------- Staff tools: members, quality, business, system ---------- */
+.staff-tabs { overflow-x: auto; scrollbar-width: none; }
+.staff-tabs button { flex: 0 0 auto; white-space: nowrap; }
+.member-detail h2 { margin: var(--s-3) 0 var(--s-3); font: 800 22px/1.3 Manrope, sans-serif; color: var(--navy); }
+.member-detail h2 small { display: block; margin-top: 2px; color: var(--text-3); font: 500 14px DM Sans, sans-serif; }
+.member-detail .account-card-actions { margin: var(--s-4) 0; }
+.inline-label { display: inline-flex; align-items: center; gap: var(--s-2); color: #26404b; font-size: 14px; font-weight: 700; }
+.inline-label select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; }
+.grant-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); margin-top: var(--s-3); padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; }
+.grant-form label { display: grid; gap: 4px; color: #26404b; font-size: 13.5px; font-weight: 700; }
+.grant-form label.grow { flex: 1 1 240px; }
+.grant-form :is(input, select) { min-height: 40px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-weight: 400; }
+.grant-form input[type="number"] { width: 110px; }
+.business-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-6); }
+.health-list { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.health { display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; font-weight: 600; }
+.health.is-ok { color: var(--teal-ink); }
+.health.is-bad { color: var(--amber-ink); }
+.bulk-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); padding: 10px var(--s-4); border: 1px solid #cde4dd; border-radius: var(--r-sm); background: #f1f8f5; }
+.report-note { display: flex; gap: var(--s-2); margin-top: var(--s-2); }
+.report-note input { flex: 1; min-width: 0; min-height: 34px; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-size: 13.5px; }
+@media (max-width: 760px) {
+  .business-grid { grid-template-columns: 1fr; }
+}
+
 /* ---------- Hover effects only where there is a real pointer ---------- */
 @media (hover: hover) {
   .prop-card:not(.skeleton):hover, .locator-card:hover { transform: translateY(-3px); border-color: #d2dfdb; box-shadow: var(--shadow-2); }
