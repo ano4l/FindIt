@@ -17,14 +17,18 @@
     "db:setup": "node --env-file-if-exists=.env server/setup.js",
     "db:seed": "node --env-file-if-exists=.env server/seed.js",
     "restore": "node --env-file-if-exists=.env server/restore.js",
-    "test": "node --test --test-force-exit server/*.test.js"
+    "test": "node --test --test-force-exit server/*.test.js",
+    "geocode": "node --env-file-if-exists=.env server/geocode-all.js",
+    "assistant:eval": "node --env-file-if-exists=.env server/assistant-eval.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@fontsource/dm-sans": "latest",
     "@fontsource/manrope": "latest",
     "@vitejs/plugin-react": "latest",
     "express": "^5.3.0",
     "lucide-react": "latest",
+    "maplibre-gl": "^6.20.0",
     "nodemailer": "^10.6.0",
     "postgres": "^4.1.1",
     "react": "latest",

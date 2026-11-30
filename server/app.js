@@ -23,14 +23,16 @@ import toolRoutes from "./routes/tools.js";
 import alertRoutes, { unsubscribeEarly } from "./routes/alerts.js";
 import providerRoutes from "./routes/providers.js";
 import staffToolRoutes from "./routes/staff-tools.js";
+import assistantRoutes from "./routes/assistant.js";
 import { recordListingEvents } from "./alerts.js";
+import { censusGeocode, locateListing } from "./geocode.js";
 
 // Kept here as well so older imports keep working.
 export { propertyFilters, searchProperties } from "./listings.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const COOKIE = "findit_session";
-const CSP = "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const CSP = "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://tiles.openfreemap.org https://api.maptiler.com; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 export function createApp(db, {
   distDir = resolve(here, "../dist"),
@@ -40,6 +42,9 @@ export function createApp(db, {
   planLimits, // tests can force plan limits on or off; normally they follow the configuration (see limitsOn)
   stripe: stripeClient, // tests pass a stand-in Stripe client; normally it is made from STRIPE_SECRET_KEY
   stripeWebhookSecret, // tests pass their own; normally STRIPE_WEBHOOK_SECRET
+  // Finds map positions from addresses. Tests never call the real geocoder unless they pass one.
+  geocoder = process.env.NODE_ENV === "test" ? async () => null : censusGeocode,
+  anthropic: anthropicClient, // tests pass a stand-in; normally made from ANTHROPIC_API_KEY
 } = {}) {
   const app = express();
   // Vercel always counts as production, so the development-only helpers can never be exposed there.
@@ -75,7 +80,19 @@ export function createApp(db, {
     }
     return stripeMade;
   };
+  // The Claude API client for the assistant, made on first use. Without ANTHROPIC_API_KEY the assistant is off.
+  let anthropicMade;
+  const anthropic = async () => {
+    if (anthropicClient) return anthropicClient;
+    if (!process.env.ANTHROPIC_API_KEY) return null;
+    if (!anthropicMade) {
+      const { default: Anthropic } = await import("@anthropic-ai/sdk");
+      anthropicMade = new Anthropic({ maxRetries: 2, timeout: 55000 });
+    }
+    return anthropicMade;
+  };
   const ctx = {
+    anthropic,
     entitlements: createEntitlements(db, { limitsOn }),
     billing: createBilling(db), billingOn, stripe,
     store: createStore(db, storage),
@@ -89,8 +106,13 @@ export function createApp(db, {
       const secret = process.env.CRON_SECRET;
       next(!secret || req.get("authorization") !== `Bearer ${secret}` ? notFound("Not found.") : undefined);
     },
-    // A listing was created or changed: record what renters would want an alert about.
-    listingChanged: (before, after) => recordListingEvents(db, before, after),
+    // A listing was created or changed: record what renters would want an alert about, and find its
+    // place on the map if its address is new.
+    listingChanged: async (before, after) => {
+      await recordListingEvents(db, before, after);
+      await locateListing(db, before, after, geocoder);
+    },
+    limitsOn, geocoder,
     // Whether confirmation and reset emails can reach people. On the hosted site this is off until an email
     // provider is configured (RESEND_API_KEY or SMTP_URL): accounts then work without confirming an address
     // and password reset by email is unavailable. Local development counts as on, because emails are
@@ -154,7 +176,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, staffToolRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, staffToolRoutes, assistantRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.

@@ -1,7 +1,7 @@
 // What anyone can see or send without an account: the apartment catalogue, the locator directory,
 // "report a problem" and the contact form.
 import { sendMail } from "../mailer.js";
-import { bad, notFound, clean, emailOk } from "../http.js";
+import { HttpError, bad, notFound, clean, emailOk } from "../http.js";
 import { emails } from "../emails.js";
 import { propertyOut, locatorOut, locatorBrief, propertyFilters, searchProperties, searchLocators } from "../listings.js";
 import {
@@ -9,7 +9,7 @@ import {
 } from "../../shared/catalog.js";
 
 export default function publicRoutes(app, ctx) {
-  const { db, prod, emailOn, limit, publishedLocatorIds, publicProperty, publishedProperties, recordView } = ctx;
+  const { db, prod, emailOn, limit, publishedLocatorIds, publicProperty, publishedProperties, recordView, entitlements, limitsOn } = ctx;
 
   app.post("/api/contact", limit({ name: "contact", windowMs: 60 * 60000, max: 5 }), async (req, res) => {
     const name = clean(req.body.name, 80), email = clean(req.body.email, 320).toLowerCase(), message = clean(req.body.message, 2000);
@@ -33,6 +33,23 @@ export default function publicRoutes(app, ctx) {
   app.get("/api/properties", async (req, res) => {
     const filters = propertyFilters(req.query);
     const results = searchProperties(await publishedProperties(), filters);
+    // The map: every match with a position (up to 500), with just what a pin and its card need. It's a
+    // paid feature once payments are on.
+    if (req.query.view === "map") {
+      if (limitsOn()) {
+        if (!req.user) throw new HttpError(401, "Sign in to use the map.", "auth_required");
+        await entitlements.checkFeature(req.user, "map");
+      }
+      const placed = results.filter((p) => p.location);
+      return res.json({
+        points: placed.slice(0, 500).map((p) => ({
+          id: p.id, name: p.name, lat: p.location.lat, lng: p.location.lng, neighborhood: p.neighborhood,
+          rentFrom: p.match?.rentFrom ?? p.summary.rent?.[0] ?? null, beds: p.summary.beds, availability: p.availability,
+          checkedAt: p.availabilityCheckedAt, stale: p.availabilityStale, photo: p.photos[0] || "",
+        })),
+        total: results.length, missing: results.length - placed.length, capped: placed.length > 500,
+      });
+    }
     const pageSize = Math.min(Math.max(Number.parseInt(req.query.pageSize, 10) || PAGE_SIZE, 1), 48);
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const locators = await publishedLocatorIds();

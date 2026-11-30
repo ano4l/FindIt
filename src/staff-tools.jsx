@@ -133,6 +133,10 @@ export function QualityTab({ run, setError }) {
   return (
     <>
       <p className="muted">Listing problems the console can spot. The Listings tab’s “Needs attention” filter also shows stale availability, no photos and no prices.</p>
+      <h2 className="staff-h2">Not on the map ({q.noLocation.length})</h2>
+      {q.noLocation.length === 0 ? <p className="account-empty">Every published listing has a map position.</p> : (
+        <ul className="link-list">{q.noLocation.map((r) => <li key={r.id}><span><strong>{r.name}</strong> {view(r.id)}</span><span className="account-muted">{r.hasAddress ? `The address “${r.address}” wasn’t found. Open the listing in the Listings tab and drag its pin.` : "No street address. Add one, or place the pin by hand."}</span></li>)}</ul>
+      )}
       <h2 className="staff-h2">Possible duplicates ({q.duplicates.length})</h2>
       {q.duplicates.length === 0 ? <p className="account-empty">None found.</p> : (
         <ul className="link-list">
@@ -198,6 +202,16 @@ export function BusinessTab({ setError }) {
             <table className="staff-table plan-table"><tbody>{b.revenue.byMonth.map((r) => <tr key={r.month}><th scope="row">{new Date(`${r.month}-15`).toLocaleDateString("en-US", { month: "short", year: "numeric" })}</th><td>{usd(r.cents)} <small>({r.invoices} payment{r.invoices === 1 ? "" : "s"})</small></td></tr>)}</tbody></table>
           )}
         </section>
+        {b.assistant && (
+          <section>
+            <h2 className="staff-h2">Assistant this month</h2>
+            <table className="staff-table plan-table"><tbody>
+              <tr><th scope="row">Messages</th><td>{b.assistant.messages}</td></tr>
+              <tr><th scope="row">Members using it</th><td>{b.assistant.members}</td></tr>
+              <tr><th scope="row">Estimated cost</th><td>{usd(b.assistant.estimatedCents)} <small>({b.assistant.model}; the Anthropic console has the real bill)</small></td></tr>
+            </tbody></table>
+          </section>
+        )}
         <section>
           <h2 className="staff-h2">Providers</h2>
           <table className="staff-table plan-table"><tbody>

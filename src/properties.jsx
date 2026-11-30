@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BedDouble, Bath, Car, Check, ChevronLeft, ChevronRight, CloudOff, ExternalLink, Gift, Mail,
-  MapPin, PawPrint, Phone, Ruler, Search, SlidersHorizontal, X, CalendarDays, Globe,
+  List, Map as MapIcon, MapPin, PawPrint, Phone, Ruler, Search, SlidersHorizontal, X, CalendarDays, Globe,
 } from "lucide-react";
 import { AMENITIES, AVAILABILITY, PETS, PROPERTY_REPORT_REASONS, NEIGHBORHOODS, bedsLabel, isStaff, money } from "../shared/catalog.js";
 import { api, formatDate, formatDay, daysAgo, withQuery } from "./api.js";
@@ -11,6 +11,8 @@ import {
 } from "./ui.jsx";
 
 const LAST_SEARCH = "findit:lastSearch";
+// The map (and the MapLibre library) loads only when someone switches to it.
+const ResultsMap = lazy(() => import("./map.jsx"));
 const BEDS = [["", "Any"], ["0", "Studio"], ["1", "1"], ["2", "2"], ["3", "3+"]];
 const MIN_RENT = [800, 1000, 1250, 1500, 2000, 2500, 3000];
 const MAX_RENT = [1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000, 5000];
@@ -131,6 +133,9 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
   const [attempt, setAttempt] = useState(0); // bumped by "Try again" to repeat the same search
   const [filtersOpen, setFiltersOpen] = useState(false);
   const rawQ = params.get("q");
+  const mapView = params.get("view") === "map";
+  // The map shows the same search; "view" itself isn't a filter.
+  const mapSearch = (() => { const p = new URLSearchParams(search); p.delete("view"); return withQuery("", p); })();
   // "montrose" reads better as "Montrose"; anything the user capitalised is left alone.
   const q = rawQ && rawQ === rawQ.toLowerCase() ? rawQ.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : rawQ;
   usePageTitle(q ? `Apartments in ${q}` : "Houston apartments");
@@ -140,7 +145,8 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
     let live = true;
     setMoreError("");
     setState((s) => ({ ...s, status: "loading", error: "" }));
-    api.properties(Object.fromEntries(params)).then((r) => live && setState({ status: "ready", items: r.properties, total: r.total, page: 1, error: "" }))
+    const listParams = Object.fromEntries(params); delete listParams.view;
+    api.properties(listParams).then((r) => live && setState({ status: "ready", items: r.properties, total: r.total, page: 1, error: "" }))
       .catch((e) => live && setState({ status: "error", items: [], total: 0, page: 1, error: e.message }));
     return () => { live = false; };
   }, [search, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -184,6 +190,10 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
           <div className="results-bar">
             <p className="results-count">{state.status === "loading" ? "Searching…" : state.status === "error" ? "" : `${state.total} apartment${state.total === 1 ? "" : "s"} found`}</p>
             {saveSearch}
+            <div className="view-toggle" role="group" aria-label="Show results as">
+              <button type="button" aria-pressed={!mapView} onClick={() => set({ view: "" })}><List size={15} /> List</button>
+              <button type="button" aria-pressed={mapView} onClick={() => set({ view: "map" })}><MapIcon size={15} /> Map</button>
+            </div>
             <label className="sort-inline"><span>Sort by</span>
               <select value={params.get("sort") || "recommended"} onChange={(e) => set({ sort: e.target.value === "recommended" ? "" : e.target.value })}>{SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             </label>
@@ -194,7 +204,9 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
               <button className="link-button" onClick={clearAll}>Clear all</button>
             </div>
           )}
-          {state.status === "error" ? (
+          {mapView ? (
+            <Suspense fallback={<p role="status">Loading the map…</p>}><ResultsMap search={mapSearch} /></Suspense>
+          ) : state.status === "error" ? (
             <EmptyState icon={<CloudOff size={22} />} title="We couldn’t load apartments" action={<button className="button button-dark" onClick={() => setAttempt((n) => n + 1)}>Try again</button>}>{state.error}</EmptyState>
           ) : state.status === "loading" && !state.items.length ? (
             <div className="prop-grid" aria-hidden="true">{[0, 1, 2].map((i) => <div className="prop-card skeleton" key={i} />)}</div>

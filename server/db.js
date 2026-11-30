@@ -159,6 +159,7 @@ export async function pruneExpired(db) {
     stripeEvents: await n("delete from stripe_events where received_at < now() - interval '90 days'"),
     listingEvents: await n("delete from listing_events where created_at < now() - interval '60 days'"),
     jobRuns: await n("delete from job_runs where started_at < now() - interval '90 days'"),
+    assistantConversations: await n("delete from assistant_conversations where expires_at <= now()"),
     shareLinks: await n("delete from share_links where expires_at < now() - interval '90 days' or revoked_at < now() - interval '90 days'"),
   };
 }
@@ -196,14 +197,15 @@ export async function seedProperties(db, now = Date.now()) {
     await db.run(`insert into properties
       (id,name,address,neighborhood,city,zip,description,floor_plans,amenities,photos,parking,pets,pet_details,
        incentives,lease_terms,contact_name,contact_phone,contact_email,website_url,tour_url,locator_id,
-       availability,availability_note,availability_checked_at,source,featured,status,updated_at)
-      values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::timestamptz,?,?,'published',?::timestamptz)`,
+       availability,availability_note,availability_checked_at,source,featured,status,updated_at,lat,lng,geo_source)
+      values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::timestamptz,?,?,'published',?::timestamptz,?,?,?)`,
       p.id, p.name, p.address, p.neighborhood, p.city || "Houston", p.zip, p.description,
       JSON.stringify(plans), JSON.stringify(p.amenities), JSON.stringify(p.photos), p.parking || "",
       p.pets || "unknown", p.petDetails || "", p.incentives || "", p.leaseTerms || "",
       p.contactName || "", p.contactPhone || "", p.contactEmail || "", p.websiteUrl || "", p.tourUrl || "",
       locatorIds.has(p.locatorId) ? p.locatorId : null,
-      p.availability, p.availabilityNote || "", checked, "Sample data", !!p.featured, checked);
+      p.availability, p.availabilityNote || "", checked, "Sample data", !!p.featured, checked,
+      p.lat ?? null, p.lng ?? null, p.lat != null ? "manual" : null);
   }
   return seed.length;
 }

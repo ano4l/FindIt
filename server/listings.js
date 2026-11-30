@@ -99,6 +99,7 @@ export const propertyOut = (r) => {
     availability: r.availability, availabilityNote: r.availability_note, availabilityCheckedAt: r.availability_checked_at,
     availabilityStale: isStale(r.availability_checked_at),
     source: r.source, featured: !!r.featured, status: r.status, lastUpdated: r.updated_at,
+    location: r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng, source: r.geo_source } : null,
   };
 };
 
