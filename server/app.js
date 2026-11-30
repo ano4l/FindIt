@@ -9,6 +9,7 @@ import { sendMail, mailProviderConfigured } from "./mailer.js";
 import { createStorage } from "./storage.js";
 import { createEntitlements } from "./entitlements.js";
 import { createBilling } from "./billing.js";
+import { propertyOut } from "./listings.js";
 import { HttpError, clean } from "./http.js";
 import { isStaff } from "../shared/catalog.js";
 import authRoutes from "./routes/auth.js";
@@ -17,6 +18,7 @@ import memberRoutes from "./routes/member.js";
 import adminRoutes from "./routes/admin.js";
 import jobRoutes from "./routes/jobs.js";
 import billingRoutes, { billingWebhook } from "./routes/billing.js";
+import toolRoutes from "./routes/tools.js";
 
 // Kept here as well so older imports keep working.
 export { propertyFilters, searchProperties } from "./listings.js";
@@ -90,6 +92,14 @@ export function createApp(db, {
     audit: (req, action, targetType, targetId, detail = "") =>
       db.run("insert into audit_log (user_id, action, target_type, target_id, detail) values (?,?,?,?,?)",
         req.user?.id ?? null, action, targetType, String(targetId), clean(detail, 300)),
+    publishedProperties: async () => (await db.all("select * from properties where status = 'published'")).map(propertyOut),
+    // A signed-in member opened a listing: remember it for "Recently viewed" (the latest 50 are kept).
+    recordView: async (userId, propertyId) => {
+      await db.run(`insert into recent_views (user_id, property_id) values (?, ?)
+        on conflict (user_id, property_id) do update set viewed_at = now()`, userId, propertyId);
+      await db.run(`delete from recent_views where user_id = ? and property_id not in
+        (select property_id from recent_views where user_id = ? order by viewed_at desc limit 50)`, userId, userId);
+    },
     publishedLocatorIds: async () => new Set((await db.all("select id from locators where status = 'published'")).map((r) => r.id)),
     // Drops staff-only fields, and the linked locator unless that profile is public too.
     publicProperty: (p, locators) => { const { status, ...rest } = p; return { ...rest, locatorId: locators.has(p.locatorId) ? p.locatorId : "" }; },
@@ -129,7 +139,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.

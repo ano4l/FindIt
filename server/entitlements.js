@@ -35,7 +35,11 @@ const USAGE = {
       (select count(*) from favourites f join locators l on l.id = f.locator_id where f.user_id = ? and l.status = 'published')
     + (select count(*) from property_favourites f join properties p on p.id = f.property_id where f.user_id = ? and p.status = 'published')
     )::int as n`, userId, userId),
+  savedSearches: (db, userId) => db.get("select count(*)::int as n from saved_searches where user_id = ?", userId),
+  shortlists: (db, userId) => db.get("select count(*)::int as n from shortlists where user_id = ?", userId),
 };
+// The table behind each counted benefit, for working out which items are within the plan.
+const TABLES = { savedSearches: "saved_searches", shortlists: "shortlists" };
 
 // A subscription as the account page shows it.
 export function subscriptionOut(s) {
@@ -86,12 +90,30 @@ export function createEntitlements(db, { limitsOn }) {
       if (v === true || v === null || (Array.isArray(v) ? v.length > 0 : v > 0)) return;
       throw upgradeRequired(code, key, 0);
     },
+    // Throws "upgrade required" unless the member's plan has alerts at this frequency.
+    async checkAlerts(user, frequency) {
+      const code = await planFor(user);
+      if (!code || PLANS[code].benefits.alerts.includes(frequency)) return;
+      if (!PLANS[code].benefits.alerts.length) throw upgradeRequired(code, "alerts", 0);
+      throw new HttpError(402, `Instant alerts aren't part of the ${planName(code)} plan. Upgrade to get them, or choose a daily email.`, "upgrade_required",
+        { feature: "alerts", limit: 0, plan: code, upgradeTo: upgradesFor(code, "alerts") });
+    },
     // The benefit value that applies to this member: their plan's, or "unlimited" when limits don't apply.
     async benefit(user, key) {
       const code = await planFor(user);
       return code ? PLANS[code].benefits[key] : unlimited(key);
     },
     usage: used,
+    // After a downgrade a member may have more saved searches or shortlists than their plan allows. The
+    // oldest ones, up to the limit, keep working; the rest are kept but read-only (no alerts, nothing
+    // added) until the member upgrades or deletes some. Returns the ids that work, or null for "all".
+    async allowedIds(user, key) {
+      const code = await planFor(user);
+      const limit = code ? PLANS[code].benefits[key] : null;
+      if (limit === null) return null;
+      const rows = await db.all(`select id from ${TABLES[key]} where user_id = ? order by created_at, id limit ?`, user.id, limit);
+      return new Set(rows.map((r) => r.id));
+    },
     // A member's plan, where it comes from, what it includes and how much of it is in use, plus their
     // most recent subscription (even an ended one, so the account page can say what happened).
     async summary(user) {

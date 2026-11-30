@@ -1,10 +1,14 @@
 // A signed-in member's own things: their account and plan, saved apartments and saved locators.
-import { notFound } from "../http.js";
+import { HttpError, notFound } from "../http.js";
 import { propertyOut, locatorOut } from "../listings.js";
+import { verifyPassword } from "../security.js";
+import { PAID_STATUSES } from "../entitlements.js";
+import { stripeCall } from "../billing.js";
+import { isStaff } from "../../shared/catalog.js";
 import { userOut } from "./auth.js";
 
 export default function memberRoutes(app, ctx) {
-  const { db, needUser, entitlements, publishedLocatorIds, publicProperty } = ctx;
+  const { db, needUser, entitlements, publishedLocatorIds, publicProperty, limit, stripe, setCookie } = ctx;
 
   // The account page: who you are, your plan, what it includes, how much of it you're using, and receipts.
   app.get("/api/account", needUser, async (req, res) => {
@@ -14,6 +18,25 @@ export default function memberRoutes(app, ctx) {
       user: userOut(req.user), membership: await entitlements.summary(req.user),
       invoices: invoices.map((i) => ({ id: i.id, amount: i.status === "paid" ? i.amount_paid : i.amount_due, currency: i.currency, status: i.status, paidAt: i.paid_at, createdAt: i.created_at, url: i.hosted_invoice_url })),
     });
+  });
+
+  // Deletes the member's account and everything saved in it. A paid membership is cancelled in Stripe
+  // first (so nobody is charged for an account that no longer exists); if Stripe can't be reached,
+  // nothing is deleted. Payment records stay, without the account, for the business's accounts.
+  app.post("/api/account/delete", limit({ name: "account-delete", windowMs: 15 * 60000, max: 10 }), needUser, async (req, res) => {
+    if (!verifyPassword(String(req.body.password ?? ""), req.user.password_hash)) throw new HttpError(401, "That password isn't right.", "bad_credentials");
+    if (isStaff(req.user.role)) throw new HttpError(403, "Staff and admin accounts can't be deleted from here. Ask another admin to remove the account.", "staff_account");
+    const paid = await db.all(`select id from subscriptions where user_id = ? and status in (${PAID_STATUSES.map(() => "?").join(",")})`, req.user.id, ...PAID_STATUSES);
+    if (paid.length) {
+      const client = await stripe();
+      if (!client) throw new HttpError(503, "We can't cancel your membership right now. Please contact us and we'll delete your account.", "billing_off");
+      for (const s of paid) await stripeCall(() => client.subscriptions.cancel(s.id));
+    }
+    await db.run("delete from users where id = ?", req.user.id);
+    await db.run("insert into audit_log (user_id, action, target_type, target_id, detail) values (null, 'deleted account', 'account', ?, ?)",
+      `user ${req.user.id}`, paid.length ? "Deleted by the member; paid membership cancelled" : "Deleted by the member");
+    setCookie(res, "", 0);
+    res.json({ ok: true });
   });
 
   app.get("/api/favourites", needUser, async (req, res) => {

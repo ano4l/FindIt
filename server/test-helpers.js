@@ -102,7 +102,15 @@ export function fakeStripe() {
         retrieve: async (id) => { const s = state.sessions.get(id); if (!s) throw notFoundErr("checkout session"); return structuredClone(s); },
       },
     },
-    subscriptions: { retrieve: async (id) => { const s = state.subscriptions.get(id); if (!s) throw notFoundErr("subscription"); return structuredClone(s); } },
+    subscriptions: {
+      retrieve: async (id) => { const s = state.subscriptions.get(id); if (!s) throw notFoundErr("subscription"); return structuredClone(s); },
+      cancel: async (id) => {
+        const s = state.subscriptions.get(id);
+        if (!s) throw notFoundErr("subscription");
+        Object.assign(s, { status: "canceled", canceled_at: now(), ended_at: now() });
+        return structuredClone(s);
+      },
+    },
     invoices: { retrieve: async (id) => { const i = state.invoices.get(id); if (!i) throw notFoundErr("invoice"); return structuredClone(i); } },
     billingPortal: { sessions: { create: async (p) => { state.portal.push(p); return { url: `https://billing.stripe.test/${p.customer}` }; } } },
 

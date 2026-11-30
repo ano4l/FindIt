@@ -1,10 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, Bell, Check, Circle, ExternalLink, Eye, EyeOff, House, ListChecks, LogOut, Search, Shield, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Circle, Clock, ExternalLink, Eye, EyeOff, House, ListChecks, LogOut, Search, Shield, Sparkles } from "lucide-react";
 import { AVAILABILITY, isStaff, money } from "../shared/catalog.js";
 import { BENEFITS, PLANS, benefitText } from "../shared/plans.js";
 import { openBillingPortal, perMonth, price, startCheckout } from "./pricing.jsx";
 import { api, formatDate } from "./api.js";
-import { Freshness, Link } from "./ui.jsx";
+import { Freshness, Link, go } from "./ui.jsx";
+import { RecentSection, SearchesSection, ShortlistDetail, ShortlistsSection } from "./tools.jsx";
 import "./workspace.css";
 import "./account.css";
 
@@ -203,10 +204,18 @@ export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, o
 const ACCOUNT_SECTIONS = [
   ["overview", "/account", "Overview"],
   ["saved", "/account/saved", "Saved"],
+  ["searches", "/account/searches", "Searches"],
+  ["shortlists", "/account/shortlists", "Shortlists"],
+  ["recent", "/account/recent", "Recently viewed"],
   ["membership", "/account/membership", "Membership"],
   ["settings", "/account/settings", "Settings"],
 ];
-export const accountSection = (route) => ACCOUNT_SECTIONS.find(([, path]) => path === route.replace(/\/+$/, ""))?.[0] || null;
+// "/account/shortlists/12" is a shortlist of its own, shown under the Shortlists tab.
+export const accountSection = (route) => {
+  const path = route.replace(/\/+$/, "");
+  if (/^\/account\/shortlists\/\d+$/.test(path)) return "shortlists";
+  return ACCOUNT_SECTIONS.find(([, p]) => p === path)?.[0] || null;
+};
 
 function SavedRow({ image, title, sub, meta, children }) {
   return (
@@ -267,14 +276,19 @@ function OverviewSection({ user, membership, savedCount, savedLoading, onOpen })
           </div>
         </section>
       </div>
-      <section className="account-card account-coming" aria-labelledby="coming-heading">
-        <h2 id="coming-heading">Coming to your account</h2>
-        <ul>
-          <li><Search size={16} /><span><strong>Saved searches</strong> Keep a search like “2 bedrooms under $1,800 in Montrose” and reopen it in one click.</span></li>
-          <li><Bell size={16} /><span><strong>Email alerts</strong> Hear about new and updated listings that match your saved searches.</span></li>
-          <li><ListChecks size={16} /><span><strong>Shortlists</strong> Group listings with notes and share a link with a client or colleague.</span></li>
-        </ul>
-      </section>
+      <div className="account-grid account-tools">
+        {[
+          ["searches", Search, "Saved searches", "Reopen a search in one click and see what changed.", m?.usage?.savedSearches],
+          ["shortlists", ListChecks, "Shortlists", "Group listings with notes and share them with a link.", m?.usage?.shortlists],
+          ["recent", Clock, "Recently viewed", "The listings you opened lately.", null],
+        ].map(([key, Icon, label, text, count]) => (
+          <Link key={key} className="account-card tool-card" href={`/account/${key}`}>
+            <Icon size={18} aria-hidden="true" />
+            <strong>{label}{count != null ? <span className="tool-count">{count}</span> : null}</strong>
+            <span className="account-muted">{text}</span>
+          </Link>
+        ))}
+      </div>
     </>
   );
 }
@@ -454,7 +468,37 @@ function MembershipSection({ user, membership, invoices, billingOn, params, onPl
   );
 }
 
-function SettingsSection({ user }) {
+// Deleting an account cancels any paid membership first and can't be undone.
+function DeleteAccount({ user, onDeleted }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState({ busy: false, error: "" });
+  if (isStaff(user.role)) return null;
+  async function submit(event) {
+    event.preventDefault();
+    setState({ busy: true, error: "" });
+    try { await api.deleteAccount(new FormData(event.currentTarget).get("password")); onDeleted(); }
+    catch (e) { setState({ busy: false, error: e.message }); }
+  }
+  return (
+    <section className="account-settings danger-zone" aria-labelledby="delete-heading">
+      <h2 id="delete-heading">Delete your account</h2>
+      <p className="account-muted">This removes your account, saved places, searches, shortlists and share links. If you have a paid membership it is cancelled straight away, without a refund for the rest of the year. This can’t be undone.</p>
+      {!open ? <button className="button danger-button" onClick={() => setOpen(true)}>Delete my account…</button> : (
+        <form className="auth-form" onSubmit={submit}>
+          <PasswordField label="Enter your password to confirm" name="password" autoComplete="current-password" required />
+          <label className="check-label"><input type="checkbox" required /> I understand this deletes everything in my account</label>
+          {state.error && <p className="form-error" role="alert">{state.error}</p>}
+          <div className="account-card-actions">
+            <button className="button danger-button" disabled={state.busy} aria-busy={state.busy}>{state.busy ? "Deleting…" : "Delete my account"}</button>
+            <button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function SettingsSection({ user, onDeleted }) {
   const [passwordState, setPasswordState] = useState({ busy: false, error: "", message: "" });
   async function changePassword(event) {
     event.preventDefault(); const form = event.currentTarget; const values = Object.fromEntries(new FormData(form));
@@ -480,15 +524,17 @@ function SettingsSection({ user }) {
           <button className="button button-dark" disabled={passwordState.busy} aria-busy={passwordState.busy}>{passwordState.busy ? "Saving…" : "Update password"}</button>
         </form>
       </section>
+      <DeleteAccount user={user} onDeleted={onDeleted} />
     </>
   );
 }
 
-export function MemberAccount({ user, section = "overview", search = "", billingOn = false, onPlanChange = () => {}, saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
+export function MemberAccount({ user, section = "overview", route = "", onDeleted = () => {}, search = "", billingOn = false, onPlanChange = () => {}, saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
   const [membership, setMembership] = useState({ data: null, error: "" });
   const [invoices, setInvoices] = useState([]);
   const [reload, setReload] = useState(0);
   const params = new URLSearchParams(search);
+  const shortlistId = route.match(/^\/account\/shortlists\/(\d+)/)?.[1] || null;
   const title = ACCOUNT_SECTIONS.find(([key]) => key === section)?.[2] || "Overview";
   useEffect(() => { document.title = `${section === "overview" ? "My account" : title} · FindIt HTX`; }, [section, title]);
   useEffect(() => {
@@ -521,7 +567,10 @@ export function MemberAccount({ user, section = "overview", search = "", billing
         {section === "overview" && <OverviewSection user={user} membership={membership} savedCount={savedCount} savedLoading={savedLoading} onOpen={onOpen} />}
         {section === "saved" && <SavedSection saved={saved} savedError={savedError} savedLoading={savedLoading} onUnsave={onUnsave} onOpen={onOpen} />}
         {section === "membership" && <MembershipSection user={user} membership={membership} invoices={invoices} billingOn={billingOn} params={params} onPlanChange={planChanged} />}
-        {section === "settings" && <SettingsSection user={user} />}
+        {section === "searches" && <SearchesSection />}
+        {section === "shortlists" && (shortlistId ? <ShortlistDetail id={shortlistId} /> : <ShortlistsSection />)}
+        {section === "recent" && <RecentSection />}
+        {section === "settings" && <SettingsSection user={user} onDeleted={onDeleted} />}
       </section>
     </main>
   );

@@ -123,7 +123,7 @@ const chipLabel = (k, v) => ({
   pets: v === "dogs" ? "Dogs allowed" : "Cats allowed",
 }[k] || v);
 
-export function ApartmentsPage({ search, isSaved, onSave }) {
+export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const [state, setState] = useState({ status: "loading", items: [], total: 0, page: 1, error: "" });
   const [moreBusy, setMoreBusy] = useState(false);
@@ -183,6 +183,7 @@ export function ApartmentsPage({ search, isSaved, onSave }) {
         <section className="results" aria-live="polite" aria-busy={state.status === "loading"}>
           <div className="results-bar">
             <p className="results-count">{state.status === "loading" ? "Searching…" : state.status === "error" ? "" : `${state.total} apartment${state.total === 1 ? "" : "s"} found`}</p>
+            {saveSearch}
             <label className="sort-inline"><span>Sort by</span>
               <select value={params.get("sort") || "recommended"} onChange={(e) => set({ sort: e.target.value === "recommended" ? "" : e.target.value })}>{SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             </label>
@@ -279,7 +280,7 @@ function Gallery({ photos, name }) {
 
 const Fact = ({ icon, label, children }) => <div className="fact">{icon}<div><span>{label}</span><strong>{children}</strong></div></div>;
 
-export function PropertyPage({ id, isSaved, onSave, user }) {
+export function PropertyPage({ id, isSaved, onSave, user, shortlistButton = null }) {
   const [state, setState] = useState({ status: "loading" });
   const staffViewer = isStaff(user?.role);
   useEffect(() => {
@@ -325,7 +326,7 @@ export function PropertyPage({ id, isSaved, onSave, user }) {
           <h1>{p.name}</h1>
           <p className="property-address"><MapPin size={15} /> {[p.address, p.neighborhood, `${p.city || "Houston"}, TX ${p.zip}`.trim()].filter(Boolean).join(" · ")}</p>
         </div>
-        {!state.preview && <SaveButton saved={isSaved(p.id)} onClick={() => onSave(p)} label={p.name} className="button save-wide" />}
+        {!state.preview && <div className="property-actions"><SaveButton saved={isSaved(p.id)} onClick={() => onSave(p)} label={p.name} className="button save-wide" />{shortlistButton?.(p)}</div>}
       </div>
       {(p.contactPhone || p.tourUrl) && (
         <div className="mobile-contact">

@@ -7,6 +7,7 @@ import { StaffConsole } from "./staff.jsx";
 import { api } from "./api.js";
 import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, usePageTitle } from "./ui.jsx";
 import { PricingPage } from "./pricing.jsx";
+import { SaveSearchButton, SharedShortlistPage, ShortlistButton } from "./tools.jsx";
 import { ApartmentsPage, PropertyPage } from "./properties.jsx";
 import { LocatorProfilePage, LocatorsPage } from "./locators.jsx";
 import {
@@ -93,7 +94,7 @@ function App() {
       onHome={() => go("/")}
       onSignedIn={(u) => { setUser(u); loadMe(); go(safeNext || (isStaff(u.role) ? "/staff" : "/account")); }} />;
   }
-  if (section) return <MemberAccount user={user} section={section} search={search} billingOn={billingOn} onPlanChange={loadMe} saved={saved} savedError={savedError} savedLoading={savedLoading}
+  if (section) return <MemberAccount user={user} section={section} route={route} search={search} onDeleted={() => { setUser(null); setMembership(null); setNotice("Your account has been deleted."); go("/"); }} billingOn={billingOn} onPlanChange={loadMe} saved={saved} savedError={savedError} savedLoading={savedLoading}
     onUnsave={(kind, item) => toggleSave(kind, item)} onOpen={go} onHome={() => go("/")} onSignOut={signOut} />;
   if (route === "/staff" && isStaff(user.role)) return <StaffConsole user={user} onHome={() => go("/")} onSignOut={signOut} />;
 
@@ -104,8 +105,10 @@ function App() {
 
   if (route === "/staff") return shell(<StaffOnly />);
   if (route === "/") return shell(<HomePage isSaved={isSaved("properties")} onSave={saveProperty} isLocatorSaved={isSaved("locators")} onSaveLocator={saveLocator} />);
-  if (route === "/apartments" || route === "/apartments/") return shell(<ApartmentsPage search={search} isSaved={isSaved("properties")} onSave={saveProperty} />);
-  if (propertyMatch) return shell(<PropertyPage id={decodeURIComponent(propertyMatch[1])} isSaved={isSaved("properties")} onSave={saveProperty} user={user} />);
+  if (route === "/apartments" || route === "/apartments/") return shell(<ApartmentsPage search={search} isSaved={isSaved("properties")} onSave={saveProperty} saveSearch={<SaveSearchButton user={user} search={search} />} />);
+  if (propertyMatch) return shell(<PropertyPage id={decodeURIComponent(propertyMatch[1])} isSaved={isSaved("properties")} onSave={saveProperty} user={user} shortlistButton={(p) => <ShortlistButton user={user} property={p} />} />);
+  const sharedMatch = route.match(/^\/s\/([^/]+)\/?$/);
+  if (sharedMatch) return shell(<SharedShortlistPage token={sharedMatch[1]} isSaved={isSaved("properties")} onSave={saveProperty} />);
   if (route === "/locators" || route === "/locators/") return shell(<LocatorsPage search={search} isSaved={isSaved("locators")} onSave={saveLocator} />);
   if (locatorMatch) return shell(<LocatorProfilePage id={decodeURIComponent(locatorMatch[1])} isSaved={isSaved("locators")} onSave={saveLocator} isPropertySaved={isSaved("properties")} onSaveProperty={saveProperty} />);
   if (route === "/contact") return shell(<ContactPage search={search} />);

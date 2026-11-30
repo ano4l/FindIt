@@ -9,7 +9,7 @@ import {
 } from "../../shared/catalog.js";
 
 export default function publicRoutes(app, ctx) {
-  const { db, prod, emailOn, limit, publishedLocatorIds, publicProperty } = ctx;
+  const { db, prod, emailOn, limit, publishedLocatorIds, publicProperty, publishedProperties, recordView } = ctx;
 
   app.post("/api/contact", limit({ name: "contact", windowMs: 60 * 60000, max: 5 }), async (req, res) => {
     const name = clean(req.body.name, 80), email = clean(req.body.email, 320).toLowerCase(), message = clean(req.body.message, 2000);
@@ -29,7 +29,6 @@ export default function publicRoutes(app, ctx) {
   });
 
   // ---------- Apartment catalogue ----------
-  const publishedProperties = async () => (await db.all("select * from properties where status = 'published'")).map(propertyOut);
 
   app.get("/api/properties", async (req, res) => {
     const filters = propertyFilters(req.query);
@@ -46,6 +45,7 @@ export default function publicRoutes(app, ctx) {
     const r = await db.get("select * from properties where id = ? and status = 'published'", req.params.id);
     if (!r) throw notFound("That listing isn't available.");
     const loc = r.locator_id ? await db.get("select * from locators where id = ? and status = 'published'", r.locator_id) : null;
+    if (req.user) await recordView(req.user.id, r.id);
     res.json({ property: publicProperty(propertyOut(r), new Set(loc ? [loc.id] : [])), locator: loc ? locatorBrief(loc) : null });
   });
   app.get("/api/catalog", (_req, res) => res.json({
