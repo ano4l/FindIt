@@ -939,6 +939,14 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
   .shortlist-panel { left: 0; right: auto; }
 }
 
+/* ---------- Alerts ---------- */
+.alerts-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin: 0 0 var(--s-4); padding: 10px var(--s-4); border: 1px solid #cde4dd; border-radius: var(--r-sm); background: #f1f8f5; color: var(--teal-ink); font-size: 14.5px; }
+.alerts-bar > span { flex: 1; }
+.alerts-bar.is-paused { border-color: var(--amber-line); background: var(--amber-bg); color: var(--amber-ink); }
+.alert-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-top: 6px; }
+.alert-controls .check-label { font-size: 14px; }
+.alert-frequency select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-size: 14px; }
+
 /* ---------- Hover effects only where there is a real pointer ---------- */
 @media (hover: hover) {
   .prop-card:not(.skeleton):hover, .locator-card:hover { transform: translateY(-3px); border-color: #d2dfdb; box-shadow: var(--shadow-2); }

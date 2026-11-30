@@ -67,9 +67,17 @@ How it fits together: every webhook makes FindIt read the subscription or invoic
 
 **Trying payments locally:** set `STRIPE_SECRET_KEY` (a test key) in the shell before `pnpm dev:server`. Returning from checkout already updates the plan; to receive webhooks too, run the Stripe CLI with `stripe listen --forward-to localhost:3001/api/billing/webhook` and set the `whsec_…` it prints as `STRIPE_WEBHOOK_SECRET`. Use Stripe's test cards (4242 4242 4242 4242) and test clocks to try renewals and failed payments.
 
+### Email alerts
+
+Members on a plan with alerts can turn them on for any saved search. When staff publish a listing, mark it available or coming soon, or lower its lowest rent, FindIt records a listing event. A daily job (`/api/cron/alerts`, 13:00 UTC, about 7am in Houston) sends each member one digest email covering all their searches (at most 10 listings, then "see all"), and never sends the same change twice.
+- Needs email switched on (`RESEND_API_KEY`). While email is off the job is skipped and nothing is marked as sent; alerts never cover changes older than 7 days.
+- Every alert email has a "stop alerts for this search" link, a "stop all alerts" link and one-click unsubscribe headers (`List-Unsubscribe`), which Gmail and Yahoo require. The links are signed with `LINK_SIGNING_SECRET` (any long random string; falls back to `CRON_SECRET`). Members can also pause all alerts under Account → Searches.
+- "Instant" alerts (Power User and above) need an hourly run, which needs **Vercel Pro** (Hobby only allows daily cron jobs and rejects a deployment that asks for more). On Pro, add `{ "path": "/api/cron/alerts?frequency=instant", "schedule": "0 * * * *" }` to `crons` in `vercel.json`. Until then instant searches are included in the daily email.
+- Set up SPF, DKIM (from Resend) and a DMARC record for the sending domain before alerts go to real members.
+
 How it runs on Vercel:
 - The built React app is served from Vercel's CDN; `vercel.json` sends `/api/*` to the Express app in `api/index.js` and every other path to the app shell. Security headers and the Content-Security-Policy are set in `vercel.json`.
-- Two daily Vercel Cron jobs, both protected by `CRON_SECRET`: `/api/cron/backup` saves a copy of the data (see *Backups*), and `/api/cron/prune` clears expired sessions, email links and old rate-limit records.
+- Three daily Vercel Cron jobs, all protected by `CRON_SECRET`: `/api/cron/backup` saves a copy of the data (see *Backups*), `/api/cron/prune` clears expired sessions, email links, old rate-limit records, old listing events and old share links, and `/api/cron/alerts` sends alert emails (see *Email alerts*). Each run is recorded in `job_runs`.
 - Private beta: every page carries a "noindex" tag, so search engines don't list the site. When it is ready to be found publicly, set `FINDIT_ALLOW_INDEXING=true` for Production in Vercel and redeploy.
 - Photos are resized in the browser (max 2,000 px, JPEG) before upload, because Vercel caps request bodies at 4.5 MB; the API checks each file is a real image and stores it in Supabase Storage.
 

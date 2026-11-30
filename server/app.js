@@ -10,7 +10,7 @@ import { createStorage } from "./storage.js";
 import { createEntitlements } from "./entitlements.js";
 import { createBilling } from "./billing.js";
 import { propertyOut } from "./listings.js";
-import { HttpError, clean } from "./http.js";
+import { HttpError, clean, notFound } from "./http.js";
 import { isStaff } from "../shared/catalog.js";
 import authRoutes from "./routes/auth.js";
 import publicRoutes from "./routes/public.js";
@@ -19,6 +19,8 @@ import adminRoutes from "./routes/admin.js";
 import jobRoutes from "./routes/jobs.js";
 import billingRoutes, { billingWebhook } from "./routes/billing.js";
 import toolRoutes from "./routes/tools.js";
+import alertRoutes, { unsubscribeEarly } from "./routes/alerts.js";
+import { recordListingEvents } from "./alerts.js";
 
 // Kept here as well so older imports keep working.
 export { propertyFilters, searchProperties } from "./listings.js";
@@ -78,6 +80,13 @@ export function createApp(db, {
     needUser: (req, _res, next) => next(req.user ? undefined : signInError()),
     needStaff: (req, _res, next) => next(!req.user ? signInError() : !isStaff(req.user.role) ? new HttpError(403, "Staff access only.") : undefined),
     limit: (opts) => rateLimit(db, opts),
+    // Vercel Cron sends "Authorization: Bearer $CRON_SECRET"; anything else gets a 404.
+    needCron: (req, _res, next) => {
+      const secret = process.env.CRON_SECRET;
+      next(!secret || req.get("authorization") !== `Bearer ${secret}` ? notFound("Not found.") : undefined);
+    },
+    // A listing was created or changed: record what renters would want an alert about.
+    listingChanged: (before, after) => recordListingEvents(db, before, after),
     // Whether confirmation and reset emails can reach people. On the hosted site this is off until an email
     // provider is configured (RESEND_API_KEY or SMTP_URL): accounts then work without confirming an address
     // and password reset by email is unavailable. Local development counts as on, because emails are
@@ -120,6 +129,8 @@ export function createApp(db, {
 
   // Stripe's webhook needs the exact bytes Stripe sent, so it comes before the JSON parser and the header check.
   billingWebhook(app, ctx);
+  // One-click unsubscribe from mail apps: a plain form POST without our header, authorised by its signed link.
+  unsubscribeEarly(app, ctx);
   app.use(express.json({ limit: "100kb" }));
 
   // Mutations must come from our own front end (custom header cannot be sent cross-site without CORS approval).
@@ -139,7 +150,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.
