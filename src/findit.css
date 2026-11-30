@@ -598,6 +598,39 @@ a:hover > .email-domain { text-decoration: underline; }
 .saved-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--s-2); }
 .saved-meta .avail { padding: 4px 10px; }
 .saved-actions { gap: var(--s-1); }
+/* Dashboard sections (Overview, Saved, Membership, Settings): the same underline tabs as the staff console. */
+.account-tabs { display: flex; gap: var(--s-1); margin: 0 0 var(--s-6); border-bottom: 1px solid var(--line-strong); overflow-x: auto; scrollbar-width: none; }
+.account-tabs a { flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 46px; padding: 0 var(--s-4); border-bottom: 3px solid transparent; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--text-3); font: 700 14.5px 'DM Sans', sans-serif; text-decoration: none; white-space: nowrap; transition: color var(--fast), background-color var(--fast), border-color var(--fast); }
+.account-tabs a:hover { background: rgba(13, 41, 67, 0.04); color: var(--navy); }
+.account-tabs a[aria-current="page"] { border-color: var(--teal); color: var(--navy); }
+.account-tabs a:focus-visible { outline-offset: -3px; }
+.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: var(--s-4); margin-bottom: var(--s-4); }
+.account-card { padding: var(--s-5) var(--s-6); border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; box-shadow: var(--shadow-1); }
+.account-main .account-card h2 { margin: var(--s-1) 0 6px; }
+.account-main .plan-card h2, .account-main #saved-heading { font: 800 28px/1.15 Manrope, sans-serif; letter-spacing: -0.02em; }
+.account-overline { color: var(--teal-ink); font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+.account-muted { margin: 0 0 var(--s-3); color: var(--text-3); font-size: 14px; line-height: 1.5; }
+.plan-beta { display: flex; align-items: flex-start; gap: var(--s-2); margin: 0 0 var(--s-4); padding: 10px var(--s-3); border-radius: var(--r-sm); background: #e6f4f1; color: var(--teal-ink); font-size: 14px; line-height: 1.5; }
+.plan-beta svg { flex: none; margin-top: 3px; }
+.usage { margin: var(--s-2) 0 var(--s-4); }
+.usage-line { display: flex; justify-content: space-between; gap: var(--s-3); margin-bottom: 6px; color: var(--text-2); font-size: 14px; }
+.meter { height: 8px; border-radius: var(--r-pill); background: #e4ebe8; overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: inherit; background: var(--teal); }
+.meter > span.full { background: #c98a1b; }
+.account-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-5); margin-top: var(--s-3); }
+.account-coming h2 { margin: 0; font-size: 18px; }
+.account-coming ul { display: grid; gap: var(--s-3); margin: var(--s-3) 0 0; padding: 0; list-style: none; }
+.account-coming li { display: flex; align-items: flex-start; gap: var(--s-3); color: var(--text-2); font-size: 15px; line-height: 1.5; }
+.account-coming li svg { flex: none; margin-top: 3px; color: var(--teal); }
+.account-coming li strong { display: block; color: var(--navy); }
+.staff-table.plan-table { min-width: 0; }
+.staff-table.plan-table th { width: 55%; color: var(--text-2); font-size: 14.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.staff-table.plan-table td { font-size: 14.5px; }
+.plan-footnote { margin-top: var(--s-3); font-size: 14px; }
+.account-details { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--s-5); margin: var(--s-3) 0 0; font-size: 15px; }
+.account-details dt { color: var(--text-3); }
+.account-details dd { margin: 0; overflow-wrap: anywhere; }
+.account-main .account-settings { margin-top: var(--s-4); }
 .saved-actions .link-button { min-height: 36px; padding: 0 var(--s-3); border-radius: var(--r-sm); transition: background-color var(--fast); }
 .saved-actions .link-button:hover { background: #eef5f3; text-decoration: none; }
 .saved-actions .link-button.danger:hover { background: var(--danger-bg); }
@@ -883,6 +916,8 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
   .saved-actions .link-button { min-height: 44px; }
   .staff-main { padding: 28px 0 72px; }
   .staff-tabs button { padding: 0 13px; }
+  .account-tabs a { padding: 0 10px; font-size: 14px; }
+  .account-card { padding: var(--s-4) var(--s-5); }
   .staff-form { padding: 18px 16px; }
   .property-form fieldset { padding: 16px 14px; }
   .form-save-bar { margin: 0 -16px; padding-inline: var(--s-4); }

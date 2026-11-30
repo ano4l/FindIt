@@ -16,12 +16,12 @@ if (db.kind === "pglite" || process.env.FINDIT_SEED === "true") {
   if (properties) console.log(`Loaded ${properties} sample apartment listings.`);
 }
 
-// Optional first staff account: set ADMIN_EMAIL and ADMIN_PASSWORD, or run `pnpm staff`.
+// Optional first admin account: set ADMIN_EMAIL and ADMIN_PASSWORD, or run `pnpm staff`.
 const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
 if (ADMIN_EMAIL && ADMIN_PASSWORD && !(await db.get("select 1 from users where email = ?", ADMIN_EMAIL.toLowerCase()))) {
-  await db.run("insert into users (email, name, password_hash, role, email_verified) values (?,?,?,'staff',true)",
-    ADMIN_EMAIL.toLowerCase(), "FindIt staff", hashPassword(ADMIN_PASSWORD));
-  console.log(`Created staff account ${ADMIN_EMAIL}.`);
+  await db.run("insert into users (email, name, password_hash, role, email_verified) values (?,?,?,'admin',true)",
+    ADMIN_EMAIL.toLowerCase(), "FindIt admin", hashPassword(ADMIN_PASSWORD));
+  console.log(`Created admin account ${ADMIN_EMAIL}.`);
 }
 
 // Clear out expired sessions and email links now and every hour (Vercel uses a daily cron instead).

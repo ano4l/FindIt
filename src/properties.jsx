@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, BedDouble, Bath, Car, Check, ChevronLeft, ChevronRight, CloudOff, ExternalLink, Gift, Mail,
   MapPin, PawPrint, Phone, Ruler, Search, SlidersHorizontal, X, CalendarDays, Globe,
 } from "lucide-react";
-import { AMENITIES, AVAILABILITY, PETS, PROPERTY_REPORT_REASONS, NEIGHBORHOODS, bedsLabel, money } from "../shared/catalog.js";
+import { AMENITIES, AVAILABILITY, PETS, PROPERTY_REPORT_REASONS, NEIGHBORHOODS, bedsLabel, isStaff, money } from "../shared/catalog.js";
 import { api, formatDate, formatDay, daysAgo, withQuery } from "./api.js";
 import {
   AvailabilityBadge, EmptyState, Freshness, Link, Photo, ReportForm, SaveButton, breakableEmail, go, session, usePageTitle,
@@ -281,14 +281,14 @@ const Fact = ({ icon, label, children }) => <div className="fact">{icon}<div><sp
 
 export function PropertyPage({ id, isSaved, onSave, user }) {
   const [state, setState] = useState({ status: "loading" });
-  const isStaff = user?.role === "staff";
+  const staffViewer = isStaff(user?.role);
   useEffect(() => {
     let live = true;
     setState({ status: "loading" });
     api.property(id).then((r) => live && setState({ status: "ready", ...r }))
       .catch(async (e) => {
         // Staff can preview a listing that isn't published yet, to check it before renters see it.
-        if (e.status === 404 && isStaff) {
+        if (e.status === 404 && staffViewer) {
           try {
             const r = await api.admin.property(id);
             if (live) setState({ status: "ready", property: r.property, locator: null, preview: true });
@@ -298,7 +298,7 @@ export function PropertyPage({ id, isSaved, onSave, user }) {
         if (live) setState({ status: e.status === 404 ? "missing" : "error", error: e.message });
       });
     return () => { live = false; };
-  }, [id, isStaff]);
+  }, [id, staffViewer]);
   usePageTitle(state.property?.name || "Apartment");
   const back = `/apartments${session.get(LAST_SEARCH) || ""}`;
 

@@ -1,0 +1,82 @@
+// What anyone can see or send without an account: the apartment catalogue, the locator directory,
+// "report a problem" and the contact form.
+import { sendMail } from "../mailer.js";
+import { bad, notFound, clean, emailOk } from "../http.js";
+import { emails } from "../emails.js";
+import { propertyOut, locatorOut, locatorBrief, propertyFilters, searchProperties, searchLocators } from "../listings.js";
+import {
+  AMENITIES, AVAILABILITY, PETS, PAGE_SIZE, CONTACT_TOPICS, PROPERTY_REPORT_REASONS, LOCATOR_REPORT_REASONS,
+} from "../../shared/catalog.js";
+
+export default function publicRoutes(app, ctx) {
+  const { db, prod, emailOn, limit, publishedLocatorIds, publicProperty } = ctx;
+
+  app.post("/api/contact", limit({ name: "contact", windowMs: 60 * 60000, max: 5 }), async (req, res) => {
+    const name = clean(req.body.name, 80), email = clean(req.body.email, 320).toLowerCase(), message = clean(req.body.message, 2000);
+    const topic = CONTACT_TOPICS.includes(req.body.topic) ? req.body.topic : CONTACT_TOPICS[0];
+    if (name.length < 2) throw bad("Please enter your name.");
+    if (!emailOk(email)) throw bad("Please enter a valid email address.");
+    if (message.length < 10) throw bad("Please enter a message of at least 10 characters.");
+    // Every message is kept for staff to read in the console. Email, when it is on, is only a heads-up,
+    // so a mail problem never loses a message or shows the visitor an error.
+    await db.run("insert into contact_messages (name, email, topic, message) values (?,?,?,?)", name, email, topic, message);
+    const to = process.env.CONTACT_EMAIL || (!prod ? "findit-inbox@localhost" : "");
+    if (to && emailOn()) {
+      try { await sendMail(db, { to, replyTo: email, ...emails.contact({ name, email, topic, message }) }); }
+      catch (e) { console.error(e); }
+    }
+    res.status(201).json({ ok: true, message: "Thanks. Your message has been sent to the FindIt team. We usually reply within two working days." });
+  });
+
+  // ---------- Apartment catalogue ----------
+  const publishedProperties = async () => (await db.all("select * from properties where status = 'published'")).map(propertyOut);
+
+  app.get("/api/properties", async (req, res) => {
+    const filters = propertyFilters(req.query);
+    const results = searchProperties(await publishedProperties(), filters);
+    const pageSize = Math.min(Math.max(Number.parseInt(req.query.pageSize, 10) || PAGE_SIZE, 1), 48);
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const locators = await publishedLocatorIds();
+    res.json({
+      properties: results.slice((page - 1) * pageSize, page * pageSize).map((p) => publicProperty(p, locators)),
+      total: results.length, page, pageSize,
+    });
+  });
+  app.get("/api/properties/:id", async (req, res) => {
+    const r = await db.get("select * from properties where id = ? and status = 'published'", req.params.id);
+    if (!r) throw notFound("That listing isn't available.");
+    const loc = r.locator_id ? await db.get("select * from locators where id = ? and status = 'published'", r.locator_id) : null;
+    res.json({ property: publicProperty(propertyOut(r), new Set(loc ? [loc.id] : [])), locator: loc ? locatorBrief(loc) : null });
+  });
+  app.get("/api/catalog", (_req, res) => res.json({
+    amenities: AMENITIES, availability: AVAILABILITY, pets: PETS,
+    reportReasons: { property: PROPERTY_REPORT_REASONS, locator: LOCATOR_REPORT_REASONS }, contactTopics: CONTACT_TOPICS,
+  }));
+
+  // ---------- Locator directory ----------
+  app.get("/api/locators", async (req, res) => {
+    const rows = (await db.all("select * from locators where status = 'published' order by featured desc, name")).map(locatorOut);
+    res.json({ locators: searchLocators(rows, req.query) });
+  });
+  app.get("/api/locators/:id", async (req, res) => {
+    const r = await db.get("select * from locators where id = ? and status = 'published'", req.params.id);
+    if (!r) throw notFound("That locator profile isn't available.");
+    const properties = (await db.all("select * from properties where locator_id = ? and status = 'published' order by name", r.id)).map((p) => publicProperty(propertyOut(p), new Set([r.id])));
+    res.json({ locator: locatorOut(r), properties });
+  });
+
+  // ---------- Report a problem ----------
+  const reportLimit = limit({ name: "report", windowMs: 60 * 60000, max: 10 });
+  const fileReport = (kind, table, reasons) => async (req, res) => {
+    const r = await db.get(`select id from ${table} where id = ? and status = 'published'`, req.params.id);
+    if (!r) throw notFound(kind === "property" ? "That listing isn't available." : "That locator profile isn't available.");
+    const reason = clean(req.body.reason, 80);
+    if (!reasons.includes(reason)) throw bad("Please choose a reason.");
+    await db.run(`insert into reports (${kind === "property" ? "property_id" : "locator_id"}, user_id, reason, details) values (?,?,?,?)`,
+      r.id, req.user?.id ?? null, reason, clean(req.body.details, 1000));
+    res.status(201).json({ ok: true, message: "Thanks. Our team will review this and correct it if needed." });
+  };
+  app.post("/api/properties/:id/report", reportLimit, fileReport("property", "properties", PROPERTY_REPORT_REASONS));
+  app.post("/api/locators/:id/report", reportLimit, fileReport("locator", "locators", LOCATOR_REPORT_REASONS));
+  app.get("/api/report-reasons", (_req, res) => res.json({ reasons: LOCATOR_REPORT_REASONS, property: PROPERTY_REPORT_REASONS }));
+}
