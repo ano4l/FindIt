@@ -160,6 +160,7 @@ export async function pruneExpired(db) {
     listingEvents: await n("delete from listing_events where created_at < now() - interval '60 days'"),
     jobRuns: await n("delete from job_runs where started_at < now() - interval '90 days'"),
     assistantConversations: await n("delete from assistant_conversations where expires_at <= now()"),
+    clientErrors: await n("delete from client_errors where created_at < now() - interval '30 days'"),
     shareLinks: await n("delete from share_links where expires_at < now() - interval '90 days' or revoked_at < now() - interval '90 days'"),
   };
 }

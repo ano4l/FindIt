@@ -230,7 +230,11 @@ export function BusinessTab({ setError }) {
 const JOB_NAMES = { backup: "Nightly backup", prune: "Daily clean-up", "alerts-daily": "Daily alert emails", "alerts-instant": "Hourly alert emails", "provider-nudge": "Weekly provider reminder" };
 export function SystemTab({ setError }) {
   const [h, setH] = useState(null);
-  useEffect(() => { api.admin.health().then(setH).catch((e) => setError(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [errs, setErrs] = useState(null);
+  useEffect(() => {
+    api.admin.health().then(setH).catch((e) => setError(e.message));
+    api.admin.clientErrors().then(setErrs).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!h) return <p role="status">Checking…</p>;
   const Status = ({ ok, children }) => <span className={`health ${ok ? "is-ok" : "is-bad"}`}>{ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />} {children}</span>;
   return (
@@ -266,6 +270,10 @@ export function SystemTab({ setError }) {
         </table>
       </div>
       {Object.values(h.jobs).some((j) => j && !j.ok) && <p className="staff-notice"><AlertTriangle size={15} /> <span>A job failed on its last run. Vercel’s function logs have the details.</span></p>}
+      <h2 className="staff-h2">Errors in visitors’ browsers {errs && <small className="muted">({errs.lastDay} in the last 24 hours)</small>}</h2>
+      {!errs ? <p role="status">Loading…</p> : errs.errors.length === 0 ? <p className="account-empty">None reported.</p> : (
+        <ul className="link-list">{errs.errors.slice(0, 15).map((e, i) => <li key={i}><span>{e.message}</span><span className="account-muted">{e.path} · {daysAgo(e.at)} · {e.userAgent.slice(0, 60)}</span></li>)}</ul>
+      )}
     </>
   );
 }

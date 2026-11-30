@@ -24,6 +24,7 @@ import alertRoutes, { unsubscribeEarly } from "./routes/alerts.js";
 import providerRoutes from "./routes/providers.js";
 import staffToolRoutes from "./routes/staff-tools.js";
 import assistantRoutes from "./routes/assistant.js";
+import siteRoutes from "./routes/site.js";
 import { recordListingEvents } from "./alerts.js";
 import { censusGeocode, locateListing } from "./geocode.js";
 
@@ -176,7 +177,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, staffToolRoutes, assistantRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, staffToolRoutes, assistantRoutes, siteRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.

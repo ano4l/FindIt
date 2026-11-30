@@ -6,6 +6,8 @@
   "functions": { "api/index.js": { "maxDuration": 60 } },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/robots.txt", "destination": "/api" },
+    { "source": "/sitemap.xml", "destination": "/api" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [

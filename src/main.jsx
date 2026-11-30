@@ -5,7 +5,7 @@ import { AuthScreen, MemberAccount, accountSection } from "./account.jsx";
 import { isStaff } from "../shared/catalog.js";
 import { StaffConsole } from "./staff.jsx";
 import { api } from "./api.js";
-import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, usePageTitle } from "./ui.jsx";
+import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, reportError, usePageTitle } from "./ui.jsx";
 import { PricingPage } from "./pricing.jsx";
 import { SaveSearchButton, SharedShortlistPage, ShortlistButton, UnsubscribePage } from "./tools.jsx";
 import { ProviderApplyPage, ProviderPortal } from "./provider.jsx";
@@ -129,6 +129,10 @@ function StaffOnly() {
   usePageTitle("Staff only");
   return <main className="page-shell route-page empty-state"><span className="empty-icon" aria-hidden="true"><Lock size={22} /></span><h1>Staff only</h1><p>This area is for FindIt staff.</p><Link className="button button-dark" href="/">Return home</Link></main>;
 }
+
+// Errors outside React (event handlers, promises) are reported too.
+window.addEventListener("error", (e) => reportError(e.error || e.message));
+window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
 
 // Reuse the root if this module is re-run (e.g. by hot reload in development).
 const container = document.getElementById("root");
