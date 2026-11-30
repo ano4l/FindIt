@@ -82,7 +82,7 @@ function Header({ user, count, signOut, route }) {
   );
 }
 
-function Footer({ user }) {
+function Footer({ user, provider = null }) {
   return (
     <footer className="site-footer">
       <div className="page-shell footer-main">
@@ -93,21 +93,21 @@ function Footer({ user }) {
         </div>
         <div className="footer-column"><strong>EXPLORE</strong><Link href="/apartments">Apartments</Link><Link href="/locators">Locators</Link><Link href="/how-it-works">How it works</Link><Link href="/pricing">Pricing</Link></div>
         <div className="footer-column"><strong>PARTNERS</strong><Link href="/for-owners">Owners &amp; managers</Link><Link href="/for-locators">Locators &amp; realtors</Link><Link href="/contact">Contact</Link></div>
-        <div className="footer-column"><strong>ACCOUNT</strong>{user ? <>{isStaff(user.role) && <Link href="/staff">Staff console</Link>}<Link href="/account">My account</Link></> : <><Link href="/signin">Log in</Link><Link href="/signup">Join FindIt</Link></>}<Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
+        <div className="footer-column"><strong>ACCOUNT</strong>{user ? <>{isStaff(user.role) && <Link href="/staff">Staff console</Link>}{provider && <Link href="/provider">Provider portal</Link>}<Link href="/account">My account</Link></> : <><Link href="/signin">Log in</Link><Link href="/signup">Join FindIt</Link></>}<Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
       </div>
       <div className="page-shell footer-bottom"><span>© 2026 FindIt HTX</span><span>Listing details come from properties and partners. Always confirm with the property before you sign.</span></div>
     </footer>
   );
 }
 
-export function Shell({ children, user, count, signOut, route, notice = "", banner = null }) {
+export function Shell({ children, user, provider = null, count, signOut, route, notice = "", banner = null }) {
   return (
     <>
       <a className="skip-link" href="#main">Skip to content</a>
       <Header user={user} count={count} signOut={signOut} route={route} />
       {banner}
       <div id="main" tabIndex={-1}>{children}</div>
-      <Footer user={user} />
+      <Footer user={user} provider={provider} />
       {notice && <p className="app-toast" role="alert">{notice}</p>}
     </>
   );

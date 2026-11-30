@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, usePageTitle } from "./ui.jsx";
 import { PricingPage } from "./pricing.jsx";
 import { SaveSearchButton, SharedShortlistPage, ShortlistButton, UnsubscribePage } from "./tools.jsx";
+import { ProviderApplyPage, ProviderPortal } from "./provider.jsx";
 import { ApartmentsPage, PropertyPage } from "./properties.jsx";
 import { LocatorProfilePage, LocatorsPage } from "./locators.jsx";
 import {
@@ -33,6 +34,7 @@ function App() {
   const [emailOn, setEmailOn] = useState(true); // false while the site runs without confirmation emails
   const [billingOn, setBillingOn] = useState(false); // true once online payment is set up
   const [membership, setMembership] = useState(null); // the signed-in member's plan
+  const [provider, setProvider] = useState(null); // the provider this account acts for, if any
   const [saved, setSaved] = useState(EMPTY_SAVED);
   const [savedError, setSavedError] = useState("");
   const [savedLoading, setSavedLoading] = useState(false);
@@ -47,7 +49,7 @@ function App() {
   }, []);
   // Who is signed in and their plan. Called again after signing in and after a plan changes.
   const loadMe = useCallback(() => api.me()
-    .then((r) => { setUser(r.user); setMembership(r.membership); setEmailOn(r.emailOn !== false); setBillingOn(!!r.billingOn); })
+    .then((r) => { setUser(r.user); setMembership(r.membership); setProvider(r.provider || null); setEmailOn(r.emailOn !== false); setBillingOn(!!r.billingOn); })
     .catch(() => { setUser(null); setMembership(null); }), []);
   useEffect(() => { loadMe().finally(() => setAuthReady(true)); }, [loadMe]);
   useEffect(() => {
@@ -78,7 +80,7 @@ function App() {
 
   const params = new URLSearchParams(search);
   const section = accountSection(route);
-  const privateRoute = !!section || route === "/staff";
+  const privateRoute = !!section || route === "/staff" || route === "/provider";
   useEffect(() => { if (authReady && privateRoute && !user) go(`/signin?next=${encodeURIComponent(route)}`, { replace: true }); }, [route, authReady, user, privateRoute]);
   if (privateRoute && !authReady) return <main className="page-shell route-page"><p role="status">Checking your account…</p></main>;
   if (privateRoute && !user) return null;
@@ -99,7 +101,7 @@ function App() {
   if (route === "/staff" && isStaff(user.role)) return <StaffConsole user={user} onHome={() => go("/")} onSignOut={signOut} />;
 
   const banner = membership?.subscription?.pastDue ? <PastDueBanner planName={membership.subscription.planName} /> : null;
-  const shell = (page) => <Shell user={user} count={saved.locators.length + saved.properties.length} signOut={signOut} route={route} notice={notice} banner={banner}>{page}</Shell>;
+  const shell = (page) => <Shell user={user} provider={provider} count={saved.locators.length + saved.properties.length} signOut={signOut} route={route} notice={notice} banner={banner}>{page}</Shell>;
   const propertyMatch = route.match(/^\/apartments\/([^/]+)\/?$/);
   const locatorMatch = route.match(/^\/locators\/([^/]+)\/?$/);
 
@@ -112,6 +114,8 @@ function App() {
   if (route === "/locators" || route === "/locators/") return shell(<LocatorsPage search={search} isSaved={isSaved("locators")} onSave={saveLocator} />);
   if (locatorMatch) return shell(<LocatorProfilePage id={decodeURIComponent(locatorMatch[1])} isSaved={isSaved("locators")} onSave={saveLocator} isPropertySaved={isSaved("properties")} onSaveProperty={saveProperty} />);
   if (route === "/contact") return shell(<ContactPage search={search} />);
+  if (route === "/providers/apply") return shell(<ProviderApplyPage user={user} />);
+  if (route === "/provider") return shell(<ProviderPortal />);
   if (route === "/unsubscribe") return shell(<UnsubscribePage token={params.get("token") || ""} />);
   if (route === "/pricing") return shell(<PricingPage user={user} membership={membership} billingOn={billingOn} search={search} />);
   const Info = INFO_PAGES[route];

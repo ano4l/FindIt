@@ -80,6 +80,18 @@ export const api = {
     info: (token) => call("GET", `/email/unsubscribe?token=${id(token)}`),
     confirm: (token, scope) => call("POST", "/email/unsubscribe", { token, scope }),
   },
+  provider: {
+    apply: (b) => call("POST", "/providers/apply", b),
+    get: () => call("GET", "/provider"),
+    listing: (pid) => call("GET", `/provider/listings/${id(pid)}`),
+    create: (b) => call("POST", "/provider/listings", b),
+    update: (pid, b) => call("PUT", `/provider/listings/${id(pid)}`, b),
+    confirm: (pid) => call("POST", `/provider/listings/${id(pid)}/confirm`, {}),
+    upload: (file) => call("POST", "/provider/uploads", undefined, { raw: file }),
+    withdraw: (sid) => call("POST", `/provider/submissions/${sid}/withdraw`, {}),
+    claimable: (text) => call("GET", `/provider/claimable${q({ q: text })}`),
+    claim: (b) => call("POST", "/provider/claims", b),
+  },
   shared: (token) => call("GET", `/shared/${id(token)}`),
   billing: {
     checkout: (plan) => call("POST", "/billing/checkout", { plan }),
@@ -108,6 +120,12 @@ export const api = {
     setReport: (rid, status) => call("POST", `/admin/reports/${rid}`, { status }),
     messages: (status = "open") => call("GET", `/admin/messages?status=${status}`),
     setMessage: (mid, handled) => call("POST", `/admin/messages/${mid}`, { handled }),
+    providers: (status) => call("GET", `/admin/providers${q({ status })}`),
+    updateProvider: (pid, b) => call("POST", `/admin/providers/${pid}`, b),
+    submissions: (status) => call("GET", `/admin/submissions${q({ status })}`),
+    reviewSubmission: (sid, b) => call("POST", `/admin/submissions/${sid}`, b),
+    claims: (status) => call("GET", `/admin/claims${q({ status })}`),
+    reviewClaim: (cid, b) => call("POST", `/admin/claims/${cid}`, b),
   },
 };
 

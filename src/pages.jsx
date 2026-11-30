@@ -104,7 +104,8 @@ export function HowItWorksPage() {
 
 export function ForOwnersPage() {
   return (
-    <InfoPage eyebrow="FOR OWNERS & MANAGERS" title="Put your availability in front of Houston renters" intro="FindIt lists rental apartments with clear, current information. During the beta our team adds and updates listings for property owners and managers.">
+    <InfoPage eyebrow="FOR OWNERS & MANAGERS" title="Put your availability in front of Houston renters" intro="FindIt lists rental apartments with clear, current information. Property owners and management companies can keep their own listings up to date with a free provider account.">
+      <p><Link className="button button-dark" href="/providers/apply">Apply for a provider account <ArrowRight size={15} /></Link></p>
       <div className="info-columns">
         <section><h2>What we list</h2><ul className="check-points">
           <li><Check size={15} /> Floor plans with beds, baths, size and rent ranges</li>
@@ -114,15 +115,15 @@ export function ForOwnersPage() {
           <li><Check size={15} /> Your leasing contact details and tour link</li>
         </ul></section>
         <section><h2>How to get listed</h2><ol className="numbered">
-          <li>Send us your property details using the contact form below.</li>
-          <li>Confirm you have permission for us to publish the details and photos.</li>
-          <li>We prepare the listing, check it with you and publish it.</li>
-          <li>Send updates whenever availability or pricing changes — we record when each change was made and by whom.</li>
+          <li>Apply for a provider account and tell us which properties you manage.</li>
+          <li>We check the application, usually within two working days.</li>
+          <li>Add your listings, or ask to manage ones already on FindIt. We check new listings before they’re published.</li>
+          <li>Update availability and rents whenever they change — they go live at once, and renters see the date.</li>
         </ol></section>
       </div>
       <section className="info-callout"><h2>Accuracy matters</h2><p>Every listing shows when its availability was last checked and where the information came from. Listings that go unchecked for two weeks are flagged to renters and to our team. Renters can report problems, and we follow up on every report.</p></section>
-      <p className="muted">Self-service accounts — so you can update your own listings and submit changes for review — are planned for the next release.</p>
-      <p><Link className="button button-dark" href="/contact?topic=List%20or%20update%20a%20property">Contact us about a listing <ArrowRight size={15} /></Link></p>
+      <p className="muted">Provider accounts are free. You need the owner’s permission to list a property and its photos. Prefer us to handle it? Send the details and we’ll prepare the listing with you.</p>
+      <p><Link className="button" href="/contact?topic=List%20or%20update%20a%20property">Contact us about a listing <ArrowRight size={15} /></Link></p>
     </InfoPage>
   );
 }

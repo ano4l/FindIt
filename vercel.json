@@ -26,6 +26,7 @@
   "crons": [
     { "path": "/api/cron/backup", "schedule": "0 8 * * *" },
     { "path": "/api/cron/prune", "schedule": "0 9 * * *" },
-    { "path": "/api/cron/alerts", "schedule": "0 13 * * *" }
+    { "path": "/api/cron/alerts", "schedule": "0 13 * * *" },
+    { "path": "/api/cron/provider-nudge", "schedule": "0 15 * * 1" }
   ]
 }

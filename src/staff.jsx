@@ -1,14 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, Check, ExternalLink, LogOut, Plus, Trash2, Upload } from "lucide-react";
-import { AMENITIES, AVAILABILITY, PETS, isStale, money } from "../shared/catalog.js";
+import { AlertTriangle, Check, ExternalLink, LogOut, Plus } from "lucide-react";
+import { AVAILABILITY, isStale, money } from "../shared/catalog.js";
+import { EMPTY_PROPERTY, ListingFields, formBody, toForm } from "./listing-form.jsx";
+import { ProvidersTab, ReviewTab } from "./staff-review.jsx";
 import { api, formatDate, daysAgo } from "./api.js";
 import { Brand } from "./account.jsx";
 import { Freshness, Link } from "./ui.jsx";
 import "./workspace.css";
 import "./account.css";
 
-const TABS = ["Listings", "Locators", "Reports", "Messages", "Activity"];
-const ACTION_LABEL = { created: "Created", edited: "Edited", published: "Published", hid: "Hid", removed: "Removed", availability: "Updated availability", uploaded: "Uploaded", resolved: "Resolved", dismissed: "Dismissed", reopened: "Reopened", admin: "Became admin" };
+const TABS = ["Listings", "Review", "Providers", "Locators", "Reports", "Messages", "Activity"];
+const ACTION_LABEL = { approved: "Approved", rejected: "Rejected", submitted: "Submitted", applied: "Applied", claimed: "Asked to manage", suspended: "Suspended", trusted: "Trusted", untrusted: "No longer trusted", created: "Created", edited: "Edited", published: "Published", hid: "Hid", removed: "Removed", availability: "Updated availability", uploaded: "Uploaded", resolved: "Resolved", dismissed: "Dismissed", reopened: "Reopened", admin: "Became admin" };
 
 export function StaffConsole({ user, onHome, onSignOut }) {
   const [tab, setTab] = useState("Listings");
@@ -17,9 +19,11 @@ export function StaffConsole({ user, onHome, onSignOut }) {
   const [toast, setToast] = useState("");
   const [reportCount, setReportCount] = useState(0);
   const [messageCount, setMessageCount] = useState(0);
+  const [reviewCount, setReviewCount] = useState(0);
+  const [providerCount, setProviderCount] = useState(0);
   const toastTimer = useRef();
   useEffect(() => { document.title = "Staff console · FindIt HTX"; }, []);
-  const refreshSummary = () => api.admin.summary().then((s) => { setSummary(s); setReportCount(s.openReports); setMessageCount(s.openMessages || 0); }).catch((e) => setError(e.message));
+  const refreshSummary = () => api.admin.summary().then((s) => { setSummary(s); setReportCount(s.openReports); setMessageCount(s.openMessages || 0); setReviewCount(s.pendingReviews || 0); setProviderCount(s.pendingProviders || 0); }).catch((e) => setError(e.message));
   useEffect(() => { refreshSummary(); }, []);
   const flash = (m) => { setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), 3500); };
   // Runs a staff action, then refreshes the counts and shows a confirmation or the error.
@@ -58,12 +62,16 @@ export function StaffConsole({ user, onHome, onSignOut }) {
               {t}
               {t === "Reports" && reportCount > 0 && <span className="tab-count">{reportCount}<span className="visually-hidden"> open</span></span>}
               {t === "Messages" && messageCount > 0 && <span className="tab-count">{messageCount}<span className="visually-hidden"> new</span></span>}
+              {t === "Review" && reviewCount > 0 && <span className="tab-count">{reviewCount}<span className="visually-hidden"> waiting</span></span>}
+              {t === "Providers" && providerCount > 0 && <span className="tab-count">{providerCount}<span className="visually-hidden"> to review</span></span>}
             </button>
           ))}
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         {toast && <p className="form-ok staff-toast" role="status">{toast}</p>}
         {tab === "Listings" && <ListingsTab {...ctx} />}
+        {tab === "Review" && <ReviewTab {...ctx} />}
+        {tab === "Providers" && <ProvidersTab {...ctx} />}
         {tab === "Locators" && <LocatorsTab {...ctx} />}
         {tab === "Reports" && <ReportsTab {...ctx} />}
         {tab === "Messages" && <MessagesTab {...ctx} />}
@@ -157,47 +165,12 @@ function ListingsTab({ run, setError }) {
   );
 }
 
-// Resizes to at most 2,000 px and re-encodes as JPEG, so uploads stay under the server's 4 MB limit
-// (Vercel caps request bodies at 4.5 MB) and location metadata embedded by phones is dropped.
-async function preparePhoto(file) {
-  if (!file.type.startsWith("image/")) throw new Error("choose an image file.");
-  if (file.size > 30 * 1024 * 1024) throw new Error("the original is larger than 30 MB.");
-  let bitmap;
-  try { bitmap = await createImageBitmap(file); }
-  catch { throw new Error("this image format can't be read in this browser. Use a JPEG, PNG or WebP."); }
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-  const w = Math.round(bitmap.width * scale), h = Math.round(bitmap.height * scale);
-  const canvas = document.createElement("canvas");
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // transparent PNGs get a white background
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  bitmap.close?.();
-  for (const quality of [0.85, 0.7, 0.55]) {
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob && blob.size <= 3.8 * 1024 * 1024) return new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.jpg`, { type: "image/jpeg" });
-  }
-  throw new Error("the photo is still too large after resizing.");
-}
-
-const EMPTY_PLAN = { name: "", beds: "1", baths: "1", sqft: "", rentMin: "", rentMax: "", availableFrom: "", units: "" };
-const EMPTY_PROPERTY = {
-  name: "", address: "", neighborhood: "", city: "Houston", zip: "", description: "", floorPlans: [{ ...EMPTY_PLAN }], amenities: [], photos: [],
-  parking: "", pets: "unknown", petDetails: "", incentives: "", leaseTerms: "", contactName: "", contactPhone: "", contactEmail: "",
-  websiteUrl: "", tourUrl: "", locatorId: "", availability: "unknown", availabilityNote: "", source: "", featured: false,
-};
-const untouchedPlan = (p) => p.beds === EMPTY_PLAN.beds && p.baths === EMPTY_PLAN.baths
-  && ["name", "sqft", "rentMin", "rentMax", "availableFrom", "units"].every((k) => !String(p[k] ?? "").trim());
-const str = (v) => (v == null ? "" : String(v));
-const toForm = (p) => ({ ...EMPTY_PROPERTY, ...p, floorPlans: p.floorPlans.map((x) => Object.fromEntries(Object.entries({ ...EMPTY_PLAN, ...x }).map(([k, v]) => [k, str(v)]))) });
-
 function PropertyEditor({ id, run, onDone }) {
   const [form, setForm] = useState(id ? null : EMPTY_PROPERTY);
   const [history, setHistory] = useState([]);
   const [locators, setLocators] = useState([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [photoUrl, setPhotoUrl] = useState("");
   const [localError, setLocalError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [confirmAvailability, setConfirmAvailability] = useState(false);
@@ -208,28 +181,10 @@ function PropertyEditor({ id, run, onDone }) {
   }, [id]);
   if (!form) return localError ? <p className="form-error" role="alert">{localError}</p> : <p role="status">Loading listing…</p>;
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const input = (k, label, props = {}) => <label>{label}<input value={form[k]} onChange={(e) => set(k, e.target.value)} {...props} /></label>;
-  const setPlan = (i, k, v) => set("floorPlans", form.floorPlans.map((p, n) => (n === i ? { ...p, [k]: v } : p)));
-  const movePhoto = (i, d) => { const ps = [...form.photos]; [ps[i], ps[i + d]] = [ps[i + d], ps[i]]; set("photos", ps); };
-
-  async function upload(files) {
-    setLocalError(""); setUploading(true);
-    const urls = [];
-    for (const file of files) {
-      if (form.photos.length + urls.length >= 12) { setLocalError("A listing can have up to 12 photos."); break; }
-      try { urls.push((await api.admin.upload(await preparePhoto(file))).url); } catch (e) { setLocalError(`${file.name}: ${e.message}`); }
-    }
-    setForm((f) => ({ ...f, photos: [...f.photos, ...urls] }));
-    setUploading(false);
-  }
-
   async function save(e) {
     e.preventDefault();
     setLocalError(""); setSaveError(""); setBusy(true);
-    // The starter row of the floor-plan table is dropped if nothing was typed into it, so a listing never
-    // shows "1 bd · 1 ba" that nobody entered.
-    const body = { ...form, floorPlans: form.floorPlans.filter((p) => !untouchedPlan(p)), confirmAvailability };
+    const body = { ...formBody(form), confirmAvailability };
     try {
       await (id ? api.admin.updateProperty(id, body) : api.admin.createProperty({ ...body, publish: publishRef.current }));
     } catch (err) {
@@ -241,117 +196,14 @@ function PropertyEditor({ id, run, onDone }) {
     setBusy(false);
     onDone();
   }
-  const addPhotoLink = () => {
-    const url = photoUrl.trim();
-    if (!url.startsWith("https://")) return;
-    if (form.photos.length >= 12) { setLocalError("A listing can have up to 12 photos."); return; }
-    set("photos", [...form.photos, url]); setPhotoUrl("");
-  };
 
   return (
     <form className="staff-form property-form" onSubmit={save}>
       <div className="form-title-row"><h2>{id ? `Edit ${form.name || "listing"}` : "Add an apartment listing"}</h2>{id && form.status && <span className={`pill pill-${form.status}`}>{form.status}</span>}</div>
       {localError && <p className="form-error" role="alert">{localError}</p>}
-
-      <fieldset><legend>Property</legend>
-        <div className="form-grid">
-          {input("name", "Property name *", { required: true, maxLength: 120 })}
-          {input("address", "Street address", { maxLength: 160, placeholder: "e.g. 1800 Yale St" })}
-          {input("neighborhood", "Neighborhood", { maxLength: 80, list: "staff-neighborhoods" })}
-          {input("city", "City", { maxLength: 80 })}
-          {input("zip", "ZIP code", { maxLength: 5, pattern: "\\d{5}", title: "5 digits" })}
-          <label>Linked locator<select value={form.locatorId} onChange={(e) => set("locatorId", e.target.value)}><option value="">None</option>{locators.map((l) => <option key={l.id} value={l.id}>{l.name}{l.status !== "published" ? ` (${l.status})` : ""}</option>)}</select></label>
-        </div>
-        <label>Description<textarea rows={3} maxLength={2000} value={form.description} onChange={(e) => set("description", e.target.value)} /></label>
-      </fieldset>
-
-      <fieldset><legend>Availability</legend>
-        <div className="form-grid">
-          <label>Status<select value={form.availability} onChange={(e) => set("availability", e.target.value)}>{Object.entries(AVAILABILITY).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-          {input("availabilityNote", "Note shown to renters", { maxLength: 300, placeholder: "e.g. Two homes left; more from March" })}
-          {input("source", "Where this information came from", { maxLength: 120, placeholder: "e.g. Leasing office call" })}
-        </div>
-        {id && <label className="check"><input type="checkbox" checked={confirmAvailability} onChange={(e) => setConfirmAvailability(e.target.checked)} /> I checked availability today (records today as the last check even if nothing changed)</label>}
-        {id && form.availabilityCheckedAt && <p className="muted small">Last checked {formatDate(form.availabilityCheckedAt)} ({daysAgo(form.availabilityCheckedAt)}). Changing the status or note records a new check automatically.</p>}
-      </fieldset>
-
-      <fieldset><legend>Floor plans</legend>
-        <div className="plan-rows">
-          <div className="plan-row plan-head" aria-hidden="true"><span>Name</span><span>Beds</span><span>Baths</span><span>Sq ft</span><span>Rent from</span><span>Rent to</span><span>Available from</span><span>Units</span><span /></div>
-          {form.floorPlans.map((p, i) => (
-            <div className="plan-row" key={i}>
-              <input aria-label={`Plan ${i + 1} name`} value={p.name} onChange={(e) => setPlan(i, "name", e.target.value)} placeholder="A1" maxLength={60} />
-              <select aria-label={`Plan ${i + 1} bedrooms`} value={p.beds} onChange={(e) => setPlan(i, "beds", e.target.value)}>{[0, 1, 2, 3, 4, 5].map((b) => <option key={b} value={b}>{b === 0 ? "Studio" : b}</option>)}</select>
-              <input aria-label={`Plan ${i + 1} bathrooms`} type="number" min="0.5" max="10" step="0.5" value={p.baths} onChange={(e) => setPlan(i, "baths", e.target.value)} />
-              <input aria-label={`Plan ${i + 1} square feet`} type="number" min="100" max="20000" value={p.sqft} onChange={(e) => setPlan(i, "sqft", e.target.value)} />
-              <input aria-label={`Plan ${i + 1} lowest rent`} type="number" min="100" max="50000" step="1" value={p.rentMin} onChange={(e) => setPlan(i, "rentMin", e.target.value)} placeholder="$" />
-              <input aria-label={`Plan ${i + 1} highest rent`} type="number" min="100" max="50000" step="1" value={p.rentMax} onChange={(e) => setPlan(i, "rentMax", e.target.value)} placeholder="$" />
-              <input aria-label={`Plan ${i + 1} available from`} type="date" value={p.availableFrom} onChange={(e) => setPlan(i, "availableFrom", e.target.value)} />
-              <input aria-label={`Plan ${i + 1} available units`} type="number" min="0" max="2000" value={p.units} onChange={(e) => setPlan(i, "units", e.target.value)} />
-              <button type="button" className="icon-button" aria-label={`Remove plan ${i + 1}`} onClick={() => set("floorPlans", form.floorPlans.filter((_, n) => n !== i))}><Trash2 size={15} /></button>
-            </div>
-          ))}
-        </div>
-        <button type="button" className="button" onClick={() => set("floorPlans", [...form.floorPlans, { ...EMPTY_PLAN }])}><Plus size={14} /> Add floor plan</button>
-        <p className="muted small">Leave rent, size, date or units blank if unknown — renters will see “Not provided”, or “Ask the property” for availability. Units “0” means none available in that plan. A row left completely empty isn’t saved.</p>
-      </fieldset>
-
-      <fieldset><legend>Photos ({form.photos.length}/12)</legend>
-        {form.photos.length > 0 && (
-          <ul className="photo-manager">
-            {form.photos.map((src, i) => (
-              <li key={src + i}>
-                <img src={src} alt={`Photo ${i + 1}`} />
-                {i === 0 && <span className="cover-tag">Cover</span>}
-                <div className="photo-tools">
-                  <button type="button" disabled={i === 0} onClick={() => movePhoto(i, -1)} aria-label="Move photo earlier"><ArrowUp size={13} /></button>
-                  <button type="button" disabled={i === form.photos.length - 1} onClick={() => movePhoto(i, 1)} aria-label="Move photo later"><ArrowDown size={13} /></button>
-                  <button type="button" onClick={() => set("photos", form.photos.filter((_, n) => n !== i))} aria-label="Remove photo"><Trash2 size={13} /></button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="photo-add">
-          <label className="button upload-button"><Upload size={14} /> {uploading ? "Uploading…" : "Upload photos"}
-            <input type="file" accept="image/*" multiple disabled={uploading} onChange={(e) => { upload([...e.target.files]); e.target.value = ""; }} />
-          </label>
-          <span className="muted small">or add a link:</span>
-          {/* Enter adds the link instead of submitting (and closing) the whole listing form. */}
-          <input type="url" placeholder="https://…" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} aria-label="Photo link"
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPhotoLink(); } }} />
-          <button type="button" className="button" disabled={!photoUrl.trim().startsWith("https://")} onClick={addPhotoLink}>Add link</button>
-        </div>
-        <p className="muted small">Only use photos you have permission to publish. Photos are resized to 2,000 px and saved as JPEG, which also removes location data from phone photos.</p>
-      </fieldset>
-
-      <fieldset><legend>Amenities</legend>
-        <div className="amenity-checks">{AMENITIES.map((a) => (
-          <label key={a} className="check"><input type="checkbox" checked={form.amenities.includes(a)} onChange={(e) => set("amenities", e.target.checked ? [...form.amenities, a] : form.amenities.filter((x) => x !== a))} /> {a}</label>
-        ))}</div>
-      </fieldset>
-
-      <fieldset><legend>Policies &amp; incentives</legend>
-        <div className="form-grid">
-          <label>Pet policy<select value={form.pets} onChange={(e) => set("pets", e.target.value)}>{Object.entries(PETS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-          {input("petDetails", "Pet details (fees, limits)", { maxLength: 300 })}
-          {input("parking", "Parking", { maxLength: 300, placeholder: "e.g. Garage, one space included" })}
-          {input("leaseTerms", "Lease terms", { maxLength: 120, placeholder: "e.g. 6–15 months" })}
-          {input("incentives", "Current incentive", { maxLength: 300, placeholder: "e.g. 6 weeks free on 13-month leases" })}
-        </div>
-      </fieldset>
-
-      <fieldset><legend>Contact &amp; tours</legend>
-        <div className="form-grid">
-          {input("contactName", "Contact name", { maxLength: 120 })}
-          {input("contactPhone", "Phone", { type: "tel", maxLength: 40 })}
-          {input("contactEmail", "Email", { type: "email", maxLength: 320 })}
-          {input("websiteUrl", "Website (https)", { type: "url", maxLength: 500, pattern: "https://.+", title: "A link starting with https://", placeholder: "https://…" })}
-          {input("tourUrl", "Tour booking link (https)", { type: "url", maxLength: 500, pattern: "https://.+", title: "A link starting with https://", placeholder: "https://…" })}
-        </div>
-        <label className="check"><input type="checkbox" checked={!!form.featured} onChange={(e) => set("featured", e.target.checked)} /> Featured (shown first in recommended results)</label>
-      </fieldset>
-      <datalist id="staff-neighborhoods">{["The Heights", "Montrose", "Midtown", "Downtown", "EaDo", "Museum District", "Galleria", "Rice Village", "Medical Center", "Memorial", "Energy Corridor", "The Woodlands"].map((n) => <option key={n} value={n} />)}</datalist>
+      <ListingFields form={form} setForm={setForm} staff editing={!!id} locators={locators}
+        uploadPhoto={async (file) => (await api.admin.upload(file)).url} onUploading={setUploading}
+        confirmAvailability={confirmAvailability} setConfirmAvailability={setConfirmAvailability} />
 
       {/* Stays at the bottom of the window while the form is on screen, so staff can save from anywhere in it. */}
       <div className="form-save-bar">

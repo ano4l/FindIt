@@ -947,6 +947,49 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
 .alert-controls .check-label { font-size: 14px; }
 .alert-frequency select { min-height: 34px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-size: 14px; }
 
+/* ---------- Providers: portal and staff review ---------- */
+.provider-portal { max-width: 1100px; }
+.provider-portal > h1 { margin: var(--s-2) 0 var(--s-1); }
+.provider-portal > .account-muted { margin: 0 0 var(--s-5); }
+.provider-portal .account-tabs { margin-bottom: var(--s-5); }
+.provider-listings .tool-main .freshness, .provider-listings .tool-main [class*="fresh"] { font-size: 13px; }
+.provider-apply { max-width: 560px; }
+.claim-message { display: grid; gap: 4px; margin: var(--s-3) 0; color: #26404b; font-size: 14px; font-weight: 700; }
+.claim-message textarea { padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-weight: 400; }
+.status-chip { justify-self: start; padding: 2px 9px; border-radius: var(--r-pill); background: #eef1f1; color: #4f5d63; font-size: 12.5px; font-weight: 700; }
+.status-chip.is-pending { background: var(--amber-bg); color: var(--amber-ink); }
+.status-chip.is-approved { background: #e6f4f1; color: var(--teal-ink); }
+.status-chip.is-rejected { background: var(--danger-bg); color: var(--danger); }
+.review-note { color: #26404b; font-size: 14px; }
+.waiting-note { margin: 0 0 var(--s-3); padding: 8px var(--s-3); border-radius: var(--r-sm); background: var(--amber-bg); color: var(--amber-ink); font-size: 13.5px; font-weight: 600; }
+.staff-h2 { margin: var(--s-6) 0 var(--s-3); font: 800 18px/1.3 Manrope, sans-serif; color: var(--navy); }
+.review-list { display: grid; gap: var(--s-4); }
+.review-card { padding: var(--s-5); border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; box-shadow: var(--shadow-1); }
+.review-card header h3 { margin: 4px 0 2px; font: 800 17px/1.3 Manrope, sans-serif; color: var(--navy); }
+.review-card .pill { margin-right: 6px; }
+.review-kind { color: var(--teal-ink); font-size: 12px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.review-message { margin: var(--s-3) 0; padding: 10px var(--s-3); border-left: 3px solid var(--line-strong); background: #f7f9f8; color: #26404b; font-size: 14.5px; }
+.review-actions { display: grid; gap: var(--s-3); margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.review-actions > label:not(.check) { display: grid; gap: 4px; color: #26404b; font-size: 14px; font-weight: 700; }
+.review-actions textarea { padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-weight: 400; }
+.diff-table { margin-top: var(--s-3); }
+.staff-table.diff-table th { text-transform: none; letter-spacing: 0; font-size: 13.5px; }
+.staff-table.diff-table th[scope="row"] { width: 160px; text-align: left; vertical-align: top; white-space: nowrap; color: #26404b; font-weight: 700; }
+.diff-table td { vertical-align: top; overflow-wrap: anywhere; }
+.diff-table .diff-new { background: #f1f8f5; }
+.diff-list { margin: 0; padding-left: 18px; }
+.diff-photos { display: flex; flex-wrap: wrap; gap: 4px; }
+.diff-photos img { width: 64px; height: 48px; border-radius: 4px; object-fit: cover; }
+.provider-facts { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 6px var(--s-4); margin: var(--s-3) 0 0; font-size: 14px; }
+.provider-facts dt { color: var(--text-3); font-weight: 700; }
+.provider-facts dd { display: grid; gap: 2px; margin: 0; color: #26404b; overflow-wrap: anywhere; }
+.provider-facts .pre { white-space: pre-line; }
+@media (max-width: 760px) {
+  .provider-facts { grid-template-columns: 1fr; }
+  .provider-facts dd { margin-bottom: var(--s-2); }
+  .staff-table.diff-table th[scope="row"] { width: auto; white-space: normal; }
+}
+
 /* ---------- Hover effects only where there is a real pointer ---------- */
 @media (hover: hover) {
   .prop-card:not(.skeleton):hover, .locator-card:hover { transform: translateY(-3px); border-color: #d2dfdb; box-shadow: var(--shadow-2); }

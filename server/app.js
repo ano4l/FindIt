@@ -9,6 +9,7 @@ import { sendMail, mailProviderConfigured } from "./mailer.js";
 import { createStorage } from "./storage.js";
 import { createEntitlements } from "./entitlements.js";
 import { createBilling } from "./billing.js";
+import { createStore } from "./store.js";
 import { propertyOut } from "./listings.js";
 import { HttpError, clean, notFound } from "./http.js";
 import { isStaff } from "../shared/catalog.js";
@@ -20,6 +21,7 @@ import jobRoutes from "./routes/jobs.js";
 import billingRoutes, { billingWebhook } from "./routes/billing.js";
 import toolRoutes from "./routes/tools.js";
 import alertRoutes, { unsubscribeEarly } from "./routes/alerts.js";
+import providerRoutes from "./routes/providers.js";
 import { recordListingEvents } from "./alerts.js";
 
 // Kept here as well so older imports keep working.
@@ -75,6 +77,7 @@ export function createApp(db, {
   const ctx = {
     entitlements: createEntitlements(db, { limitsOn }),
     billing: createBilling(db), billingOn, stripe,
+    store: createStore(db, storage),
     webhookSecret: () => stripeWebhookSecret || process.env.STRIPE_WEBHOOK_SECRET || "",
     db, prod, storage, COOKIE, cookies, setCookie,
     needUser: (req, _res, next) => next(req.user ? undefined : signInError()),
@@ -150,7 +153,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.
