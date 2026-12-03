@@ -145,40 +145,6 @@ export function ForLocatorsPage() {
   );
 }
 
-export function PricingPage() {
-  return (
-    <InfoPage eyebrow="EARLY PRICING" title="Free while we’re in beta" intro="FindIt is in private beta. Everything available today is free. No payment details are collected.">
-      <div className="pricing-grid">
-        <section className="price-card is-current">
-          <span className="price-tag">Available now</span>
-          <h2>Beta access</h2><p className="price">$0</p>
-          <ul className="check-points">
-            <li><Check size={15} /> Search Houston apartments with every filter</li>
-            <li><Check size={15} /> Full listing details, floor plans and availability</li>
-            <li><Check size={15} /> Save favourite apartments and locators</li>
-            <li><Check size={15} /> Browse the locator directory</li>
-            <li><Check size={15} /> Report problems with listings</li>
-          </ul>
-          <Link className="button button-dark" href="/signup">Create a free account <ArrowRight size={15} /></Link>
-        </section>
-        <section className="price-card">
-          <span className="price-tag muted-tag">Coming later</span>
-          <h2>Memberships</h2><p className="price">To be announced</p>
-          <ul className="check-points">
-            <li><Check size={15} /> Saved searches and email alerts for new matches</li>
-            <li><Check size={15} /> Named shortlists with notes, shareable with clients</li>
-            <li><Check size={15} /> An assistant that searches in everyday language</li>
-            <li><Check size={15} /> Map view of results</li>
-            <li><Check size={15} /> Plans for professional locators and teams</li>
-          </ul>
-          <p className="muted">Plan names, prices and limits will be confirmed before launch.</p>
-        </section>
-      </div>
-      <p><Link className="text-link" href="/contact">Questions about pricing? Contact us <ArrowRight size={14} /></Link></p>
-    </InfoPage>
-  );
-}
-
 export function ContactPage({ search }) {
   const initialTopic = new URLSearchParams(search).get("topic");
   const [state, setState] = useState({ busy: false, error: "", message: "" });

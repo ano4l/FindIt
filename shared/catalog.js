@@ -62,6 +62,8 @@ export const LOCATOR_REPORT_REASONS = [
 export const CONTACT_TOPICS = [
   "General question",
   "Account help",
+  "Billing and membership",
+  "Team or Enterprise plan",
   "List or update a property",
   "Locator profile",
   "Report a correction",

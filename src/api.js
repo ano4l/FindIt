@@ -19,6 +19,7 @@ async function call(method, path, body, { raw } = {}) {
     const e = new Error(data.error || "Something went wrong. Please try again.");
     e.status = res.status;
     e.code = data.code;
+    e.data = data; // e.g. the limit and the plans that allow more, for "upgrade required"
     throw e;
   }
   return data;
@@ -53,6 +54,11 @@ export const api = {
   report: (lid, b) => call("POST", `/locators/${id(lid)}/report`, b),
 
   account: () => call("GET", "/account"),
+  billing: {
+    checkout: (plan) => call("POST", "/billing/checkout", { plan }),
+    confirm: (sessionId) => call("POST", "/billing/checkout/confirm", { sessionId }),
+    portal: () => call("POST", "/billing/portal", {}),
+  },
   favourites: () => call("GET", "/favourites"),
   save: (kind, fid) => call("PUT", `/favourites/${kind}/${id(fid)}`, {}),
   unsave: (kind, fid) => call("DELETE", `/favourites/${kind}/${id(fid)}`),

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, Bookmark, House, MapPin, Menu, SearchX, X } from "lucide-react";
 import { AVAILABILITY, STALE_DAYS, bedsLabel, isStaff, isStale, money } from "../shared/catalog.js";
-import { daysAgo } from "./api.js";
+import { api, daysAgo } from "./api.js";
 
 /* ------------------------------------------------------------ Routing */
 export const pathNow = () => window.location.pathname;
@@ -100,15 +100,50 @@ function Footer({ user }) {
   );
 }
 
-export function Shell({ children, user, count, signOut, route, notice = "" }) {
+export function Shell({ children, user, count, signOut, route, notice = "", banner = null }) {
   return (
     <>
       <a className="skip-link" href="#main">Skip to content</a>
       <Header user={user} count={count} signOut={signOut} route={route} />
+      {banner}
       <div id="main" tabIndex={-1}>{children}</div>
       <Footer user={user} />
       {notice && <p className="app-toast" role="alert">{notice}</p>}
     </>
+  );
+}
+
+// Shown on every page while Stripe is retrying a member's failed renewal.
+export function PastDueBanner({ planName }) {
+  const [error, setError] = useState("");
+  const open = async () => {
+    setError("");
+    try { const { url } = await api.billing.portal(); window.location.assign(url); } catch (e) { setError(e.message); }
+  };
+  return (
+    <div className="site-banner" role="status">
+      <div className="page-shell site-banner-inner">
+        <AlertTriangle size={17} aria-hidden="true" />
+        <span>Your last membership payment didn’t go through. Update your card to keep {planName}.{error && <> {error}</>}</span>
+        <button className="button button-small" onClick={open}>Update payment</button>
+      </div>
+    </div>
+  );
+}
+
+// When a plan limit stops something: what the plan allows and where to upgrade. `error` is the API's
+// "upgrade required" error (its data has the limit and the plans that allow more).
+export function UpgradePrompt({ error, onClose }) {
+  const next = error?.data?.upgradeTo?.[0];
+  return (
+    <div className="upgrade-prompt" role="alert">
+      <p>{error.message}</p>
+      <div className="upgrade-actions">
+        {next && <Link className="button button-dark button-small" href={`/account/membership?plan=${next}`}>Upgrade</Link>}
+        <Link className="button button-small" href="/pricing">Compare plans</Link>
+        {onClose && <button className="link-button" onClick={onClose}>Not now</button>}
+      </div>
+    </div>
   );
 }
 

@@ -37,7 +37,8 @@ Use **two Supabase projects**, one for production and one for staging/preview de
      Once the site is deployed, sign up on it straight away: the first confirmed account becomes the admin (see above).
    Run `pnpm db:setup` again whenever a new file appears in `server/migrations/`.
 2. **Resend** (needs a domain you own; skip it until you have one, see *Running without email*): add and verify your sending domain (DNS records), create an API key → `RESEND_API_KEY`, and set `MAIL_FROM` to an address on that domain.
-3. **Vercel**: import the repository and add the variables from `.env.example` for Production and Preview (Preview pointing at the staging Supabase project). The minimum is `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET`.
+3. **Stripe** (paid memberships; skip it until you're ready to take payments, see *Payments* below).
+4. **Vercel**: import the repository and add the variables from `.env.example` for Production and Preview (Preview pointing at the staging Supabase project). The minimum is `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET`.
    - `CRON_SECRET` is any long random string you make up; Vercel sends it with the nightly jobs. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
    - `PUBLIC_URL` is the site's own address (for example `https://your-project.vercel.app`, no trailing slash). It is only used for the links inside emails, so it isn't needed while email is off. Leave it unset on Preview so links point at the preview itself.
 
@@ -50,6 +51,21 @@ Until an email provider is configured (`RESEND_API_KEY`, or `SMTP_URL`), the hos
 - The staff console shows a notice so this isn't forgotten.
 
 Add `RESEND_API_KEY` (plus `MAIL_FROM`, `CONTACT_EMAIL` and `PUBLIC_URL`) and redeploy to turn email on. Accounts created while it was off keep working and are treated as confirmed. Supabase's own email service is not a way around this: without a custom domain it only delivers to the project's team members.
+
+### Payments (Stripe)
+
+Members pay on Stripe's own checkout page and manage their card, receipts and cancellation in Stripe's billing portal, so card details never touch FindIt. Until `STRIPE_SECRET_KEY` is set, the Pricing page says plans start at launch, and **plan limits are off**: setting the key switches both on. Do everything in Stripe's test mode first (test keys on Preview/staging), then repeat it in live mode for Production.
+
+1. **Plans.** Stripe → Product catalogue: one product per self-serve plan (Starter, Professional, Power User), each with a **yearly recurring price**. Give each price a **lookup key**: `findit_starter_annual`, `findit_professional_annual`, `findit_power_annual`. FindIt finds prices by lookup key, so the same code works in test and live mode and a price can be replaced without a deploy (move the lookup key to the new price). Team and Enterprise aren't sold online: staff give them with `pnpm grant-plan` and invoice from Stripe.
+2. **Terms.** Settings → Business → Public details: add a Terms of service URL (`https://<your site>/terms`). Checkout asks members to accept the terms and fails without it.
+3. **Billing portal.** Settings → Billing → Customer portal: allow updating the payment method, viewing invoices, cancelling *at the end of the billing period*, and switching between the three prices (prorate upgrades; apply downgrades at the end of the period).
+4. **Renewals and failed payments.** Settings → Billing → Subscriptions and emails: turn on receipts, failed-payment emails and upcoming-renewal reminders; under retries, choose to **cancel the subscription** if all retries fail (the member then drops to Free; nothing they saved is deleted).
+5. **Webhook.** Developers → Webhooks → Add endpoint `https://<your site>/api/billing/webhook` with these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`, `invoice.payment_failed`, `invoice.finalized`, `invoice.voided`, `invoice.marked_uncollectible`. Copy its signing secret.
+6. **Vercel variables:** `STRIPE_SECRET_KEY` (the secret key, `sk_test_…` on Preview, `sk_live_…` on Production) and `STRIPE_WEBHOOK_SECRET` (`whsec_…` from step 5, one per environment). Set `STRIPE_AUTOMATIC_TAX=true` only once Stripe Tax is set up (sales tax is a decision for the business and its accountant).
+
+How it fits together: every webhook makes FindIt read the subscription or invoice fresh from Stripe and store it (tables `subscriptions` and `invoices`), so repeated or out-of-order events can't leave a wrong state. When a member returns from checkout the page asks Stripe directly too, so their plan shows at once even before the webhook arrives. A member's plan is the best of their active subscription (`active`, `trialing`, or `past_due` while Stripe retries a card) and any plan staff have granted.
+
+**Trying payments locally:** set `STRIPE_SECRET_KEY` (a test key) in the shell before `pnpm dev:server`. Returning from checkout already updates the plan; to receive webhooks too, run the Stripe CLI with `stripe listen --forward-to localhost:3001/api/billing/webhook` and set the `whsec_…` it prints as `STRIPE_WEBHOOK_SECRET`. Use Stripe's test cards (4242 4242 4242 4242) and test clocks to try renewals and failed payments.
 
 How it runs on Vercel:
 - The built React app is served from Vercel's CDN; `vercel.json` sends `/api/*` to the Express app in `api/index.js` and every other path to the app shell. Security headers and the Content-Security-Policy are set in `vercel.json`.
@@ -99,13 +115,14 @@ The plan is in [`docs/milestone-2-plan.md`](docs/milestone-2-plan.md). Phase 1 (
 
 - **Membership plans** in `shared/plans.js`: Free plus the five proposed annual plans, with draft prices and limits that the client still has to confirm. A member's plan is the best of the plans staff have granted them (`pnpm grant-plan`), otherwise Free; Stripe subscriptions join this in Phase 2.
 - **Plan limits switch on with payments.** Until `STRIPE_SECRET_KEY` is set, nobody is limited, so beta members aren't held back before they can upgrade. Once it is set, going over a limit returns "upgrade required" (HTTP 402) with the limit and the plans that allow more. Today only saved places (favourites) are limited; later features add their own limits. Staff and admin accounts are never limited, and hitting a limit never deletes anything.
+- **Paid memberships (Phase 2)** through Stripe Checkout and the Stripe billing portal (see *Payments*): a five-plan Pricing page with a comparison table, "Choose a plan" carried through sign-up and email confirmation to payment, renewal and cancellation dates and receipts under Membership, a banner on every page while a renewal payment is failing, and a welcome email when a plan starts.
 - **Account dashboard** at `/account` with Overview, Saved, Membership and Settings sections.
 - **Admin role** and **suspended accounts** (a suspended account can't sign in and its sessions stop working; staff tools for this arrive in Phase 6). Sign-in times are recorded.
 - The API is split into modules under `server/routes/`; email wording lives in `server/emails.js`, and the mailer can send HTML and extra headers (needed for alert emails).
 
 ## Backups
 
-- **Every night** (08:00 UTC) the site saves a compressed copy of its data — accounts, granted plans, listings, locators, favourites, reports, contact messages and the staff activity log — to the private `findit-backups` bucket in Supabase Storage. Files are named `findit-day-01.json.gz` to `findit-day-31.json.gz` after the day of the month, so each night replaces last month's file and roughly the last 30 days are always there. This works on every Supabase plan and needs `CRON_SECRET` to be set in Vercel. (Vercel only runs cron jobs on the Production deployment.)
+- **Every night** (08:00 UTC) the site saves a compressed copy of its data — accounts, granted plans, subscriptions and invoices, listings, locators, favourites, reports, contact messages and the staff activity log — to the private `findit-backups` bucket in Supabase Storage. Files are named `findit-day-01.json.gz` to `findit-day-31.json.gz` after the day of the month, so each night replaces last month's file and roughly the last 30 days are always there. This works on every Supabase plan and needs `CRON_SECRET` to be set in Vercel. (Vercel only runs cron jobs on the Production deployment.)
 - **On demand:** `pnpm backup` writes the same export to `server/backups/` on your computer, e.g. before a risky change.
 - **Restoring:** download a file from the bucket (Supabase → Storage → findit-backups), point `.env` at an empty database, run `pnpm db:setup`, then `pnpm restore path/to/findit-day-17.json.gz`. It refuses to run against a database that already has data.
 - A backup made before the admin role existed (before migration `003`) restores its staff as plain staff with no admin. After restoring one, run `pnpm staff you@example.com 'a-long-password' --admin`.

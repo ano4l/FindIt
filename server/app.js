@@ -8,6 +8,7 @@ import { hashToken, rateLimit } from "./security.js";
 import { sendMail, mailProviderConfigured } from "./mailer.js";
 import { createStorage } from "./storage.js";
 import { createEntitlements } from "./entitlements.js";
+import { createBilling } from "./billing.js";
 import { HttpError, clean } from "./http.js";
 import { isStaff } from "../shared/catalog.js";
 import authRoutes from "./routes/auth.js";
@@ -15,6 +16,7 @@ import publicRoutes from "./routes/public.js";
 import memberRoutes from "./routes/member.js";
 import adminRoutes from "./routes/admin.js";
 import jobRoutes from "./routes/jobs.js";
+import billingRoutes, { billingWebhook } from "./routes/billing.js";
 
 // Kept here as well so older imports keep working.
 export { propertyFilters, searchProperties } from "./listings.js";
@@ -29,33 +31,14 @@ export function createApp(db, {
   storage = createStorage({ uploadsDir }),
   emailEnabled, // tests can force email on or off; normally it follows the configuration (see emailOn)
   planLimits, // tests can force plan limits on or off; normally they follow the configuration (see limitsOn)
+  stripe: stripeClient, // tests pass a stand-in Stripe client; normally it is made from STRIPE_SECRET_KEY
+  stripeWebhookSecret, // tests pass their own; normally STRIPE_WEBHOOK_SECRET
 } = {}) {
   const app = express();
   // Vercel always counts as production, so the development-only helpers can never be exposed there.
   const prod = process.env.NODE_ENV === "production" || !!process.env.VERCEL;
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "100kb" }));
-
-  app.use((req, res, next) => {
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "DENY");
-    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    if (prod) {
-      res.setHeader("Strict-Transport-Security", "max-age=15552000");
-      res.setHeader("Content-Security-Policy", CSP);
-    }
-    if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
-    next();
-  });
-
-  // Mutations must come from our own front end (custom header cannot be sent cross-site without CORS approval).
-  app.use("/api", (req, res, next) => {
-    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
-    if (req.get("x-requested-with") !== "findit") return res.status(403).json({ error: "Request blocked." });
-    next();
-  });
 
   const cookies = (req) => {
     const out = {};
@@ -69,22 +52,26 @@ export function createApp(db, {
   const setCookie = (res, value, maxAgeMs) =>
     res.setHeader("Set-Cookie", `${COOKIE}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}${prod ? "; Secure" : ""}`);
 
-  app.use(async (req, _res, next) => {
-    const t = cookies(req)[COOKIE];
-    req.user = null;
-    if (t && req.path.startsWith("/api/")) {
-      req.user = (await db.get(`select u.* from sessions s join users u on u.id = s.user_id
-        where s.token_hash = ? and s.expires_at > now() and u.status = 'active'`, hashToken(t))) || null;
-    }
-    next();
-  });
-
   const signInError = () => new HttpError(401, "Please sign in to continue.", "auth_required");
   // Plan limits switch on together with payments (STRIPE_SECRET_KEY): nobody is held back by a limit
   // before they're able to upgrade.
-  const limitsOn = () => (planLimits !== undefined ? planLimits : !!process.env.STRIPE_SECRET_KEY);
+  const billingOn = () => !!(stripeClient || process.env.STRIPE_SECRET_KEY);
+  const limitsOn = () => (planLimits !== undefined ? planLimits : billingOn());
+  // The Stripe client, made on first use so the site starts quickly and works without payments.
+  let stripeMade;
+  const stripe = async () => {
+    if (stripeClient) return stripeClient;
+    if (!process.env.STRIPE_SECRET_KEY) return null;
+    if (!stripeMade) {
+      const { default: Stripe } = await import("stripe");
+      stripeMade = new Stripe(process.env.STRIPE_SECRET_KEY, { maxNetworkRetries: 2, timeout: 20000, appInfo: { name: "FindIt HTX" } });
+    }
+    return stripeMade;
+  };
   const ctx = {
     entitlements: createEntitlements(db, { limitsOn }),
+    billing: createBilling(db), billingOn, stripe,
+    webhookSecret: () => stripeWebhookSecret || process.env.STRIPE_WEBHOOK_SECRET || "",
     db, prod, storage, COOKIE, cookies, setCookie,
     needUser: (req, _res, next) => next(req.user ? undefined : signInError()),
     needStaff: (req, _res, next) => next(!req.user ? signInError() : !isStaff(req.user.role) ? new HttpError(403, "Staff access only.") : undefined),
@@ -108,7 +95,41 @@ export function createApp(db, {
     publicProperty: (p, locators) => { const { status, ...rest } = p; return { ...rest, locatorId: locators.has(p.locatorId) ? p.locatorId : "" }; },
   };
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (prod) {
+      res.setHeader("Strict-Transport-Security", "max-age=15552000");
+      res.setHeader("Content-Security-Policy", CSP);
+    }
+    if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+
+  // Stripe's webhook needs the exact bytes Stripe sent, so it comes before the JSON parser and the header check.
+  billingWebhook(app, ctx);
+  app.use(express.json({ limit: "100kb" }));
+
+  // Mutations must come from our own front end (custom header cannot be sent cross-site without CORS approval).
+  app.use("/api", (req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    if (req.get("x-requested-with") !== "findit") return res.status(403).json({ error: "Request blocked." });
+    next();
+  });
+
+  app.use(async (req, _res, next) => {
+    const t = cookies(req)[COOKIE];
+    req.user = null;
+    if (t && req.path.startsWith("/api/")) {
+      req.user = (await db.get(`select u.* from sessions s join users u on u.id = s.user_id
+        where s.token_hash = ? and s.expires_at > now() and u.status = 'active'`, hashToken(t))) || null;
+    }
+    next();
+  });
+
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, billingRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.

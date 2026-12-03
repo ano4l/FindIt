@@ -17,7 +17,7 @@
     "db:setup": "node --env-file-if-exists=.env server/setup.js",
     "db:seed": "node --env-file-if-exists=.env server/seed.js",
     "restore": "node --env-file-if-exists=.env server/restore.js",
-    "test": "node --test --test-force-exit server/api.test.js"
+    "test": "node --test --test-force-exit server/*.test.js"
   },
   "dependencies": {
     "@fontsource/dm-sans": "latest",
@@ -29,6 +29,7 @@
     "postgres": "^4.1.1",
     "react": "latest",
     "react-dom": "latest",
+    "stripe": "^23.2.0",
     "vite": "latest"
   },
   "devDependencies": {

@@ -1,12 +1,12 @@
 // Sign-up, confirmation, sign-in/out, password reset and change, and "who am I".
 import { hashPassword, verifyPassword, newToken, hashToken } from "../security.js";
-import { HttpError, bad, clean, emailOk, passwordProblem, DAY, iso } from "../http.js";
+import { HttpError, bad, clean, emailOk, passwordProblem, safePath, DAY, iso } from "../http.js";
 import { emails } from "../emails.js";
 
 export const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
 
 export default function authRoutes(app, ctx) {
-  const { db, emailOn, mail, origin, cookies, setCookie, COOKIE, needUser, limit } = ctx;
+  const { db, emailOn, mail, origin, cookies, setCookie, COOKIE, needUser, limit, entitlements, billingOn } = ctx;
 
   const ADMIN_LOCK = "select pg_advisory_xact_lock(724002)";
   // Any staff account (for example one made with `pnpm staff`) means the site already has an owner.
@@ -26,9 +26,10 @@ export default function authRoutes(app, ctx) {
     await db.run("insert into tokens (token_hash, user_id, kind, expires_at) values (?, ?, ?, ?::timestamptz)", hashToken(t), userId, kind, iso(ttl));
     return t;
   };
-  const sendVerify = async (req, user) => mail({
+  // `next` is where to go after confirming and signing in, e.g. on to paying for the plan they picked.
+  const sendVerify = async (req, user, next = "") => mail({
     to: user.email,
-    ...emails.verify({ name: user.name, link: `${origin(req)}/verify-email?token=${await issueToken(user.id, "verify", 2 * DAY)}` }),
+    ...emails.verify({ name: user.name, link: `${origin(req)}/verify-email?token=${await issueToken(user.id, "verify", 2 * DAY)}${next ? `&next=${encodeURIComponent(next)}` : ""}` }),
   });
   // Marks an account's email as confirmed. While the site has no admin, the account being confirmed
   // becomes the admin; everyone after that stays a member. The lock makes confirmations that arrive
@@ -51,6 +52,7 @@ export default function authRoutes(app, ctx) {
     if (!emailOk(email)) throw bad("Please enter a valid email address.");
     const pw = passwordProblem(password); if (pw) throw bad(pw);
     const existing = await db.get("select * from users where email = ?", email);
+    const next = safePath(req.body.next);
     if (!emailOn()) {
       // No email provider yet, so nobody can be sent a confirmation link: the account works straight
       // away and the person is signed in. The first account on the site becomes the admin.
@@ -72,13 +74,13 @@ export default function authRoutes(app, ctx) {
     }
     if (!existing) {
       const created = await db.get("insert into users (email, name, password_hash) values (?,?,?) returning id", email, name, hashPassword(password));
-      await sendVerify(req, { id: created.id, email, name });
+      await sendVerify(req, { id: created.id, email, name }, next);
     } else if (!existing.email_verified) {
       // Not confirmed yet, so nobody has proved they own this address: the newest sign-up replaces the
       // earlier name and password. Otherwise someone could register another person's email with a
       // password of their own and wait for the real owner to confirm it.
       await db.run("update users set name = ?, password_hash = ? where id = ?", name, hashPassword(password), existing.id);
-      await sendVerify(req, { id: existing.id, email, name });
+      await sendVerify(req, { id: existing.id, email, name }, next);
     }
     else await mail({ to: email, ...emails.alreadyRegistered({ siteUrl: origin(req) }) });
     // Same answer either way so the form can't be used to discover who has an account.
@@ -121,7 +123,13 @@ export default function authRoutes(app, ctx) {
     res.json({ ok: true });
   });
 
-  app.get("/api/auth/me", (req, res) => res.json({ user: req.user ? userOut(req.user) : null, emailOn: emailOn() }));
+  // Who is signed in, plus their plan (for upgrade prompts and the payment-failed banner) and whether
+  // online payment is switched on.
+  app.get("/api/auth/me", async (req, res) => res.json({
+    user: req.user ? userOut(req.user) : null,
+    membership: req.user ? await entitlements.summary(req.user) : null,
+    emailOn: emailOn(), billingOn: billingOn(),
+  }));
 
   app.post("/api/auth/forgot", authLimit, async (req, res) => {
     if (!emailOn()) throw new HttpError(503, "Password reset by email isn't switched on yet. Send us a message through the contact page and we'll help you get back in.", "email_off");

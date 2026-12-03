@@ -7,14 +7,23 @@ import { PLANS, BENEFITS, planName, planRank, upgradesFor } from "../shared/plan
 import { isStaff } from "../shared/catalog.js";
 import { HttpError } from "./http.js";
 
-// The plan a member has right now: the best of their active staff grants, otherwise Free.
-// (When payments arrive, an active Stripe subscription is considered here too.)
+// Stripe subscription statuses that keep a plan. "past_due" keeps it while Stripe retries the card;
+// unpaid, canceled, incomplete, incomplete_expired and paused drop the member to Free.
+export const PAID_STATUSES = ["active", "trialing", "past_due"];
+
+// The plan a member has right now: the best of their paid subscriptions and active staff grants,
+// otherwise Free. A subscription wins a tie with a grant, so its renewal details are the ones shown.
 export async function currentPlan(db, userId) {
+  const subs = await db.all(`select * from subscriptions where user_id = ? and status in ('active', 'trialing', 'past_due')
+    order by updated_at desc`, userId);
   const grants = await db.all(`select plan, expires_at from plan_grants
     where user_id = ? and revoked_at is null and (expires_at is null or expires_at > now())`, userId);
-  let best = { code: "free", source: "free", expiresAt: null };
+  let best = { code: "free", source: "free", expiresAt: null, subscription: null };
+  for (const s of subs) {
+    if (PLANS[s.plan] && planRank(s.plan) > planRank(best.code)) best = { code: s.plan, source: "subscription", expiresAt: null, subscription: s };
+  }
   for (const g of grants) {
-    if (PLANS[g.plan] && planRank(g.plan) > planRank(best.code)) best = { code: g.plan, source: "grant", expiresAt: g.expires_at };
+    if (PLANS[g.plan] && planRank(g.plan) > planRank(best.code)) best = { code: g.plan, source: "grant", expiresAt: g.expires_at, subscription: null };
   }
   return best;
 }
@@ -28,6 +37,20 @@ const USAGE = {
     )::int as n`, userId, userId),
 };
 
+// A subscription as the account page shows it.
+export function subscriptionOut(s) {
+  if (!s) return null;
+  const live = PAID_STATUSES.includes(s.status);
+  return {
+    plan: s.plan, planName: planName(s.plan), status: s.status,
+    pastDue: s.status === "past_due",
+    // Renews on this date, unless it was cancelled, in which case the plan ends then instead.
+    renewsAt: live && !s.cancel_at_period_end && !s.cancel_at ? s.current_period_end : null,
+    endsAt: live && (s.cancel_at_period_end || s.cancel_at) ? (s.cancel_at || s.current_period_end) : null,
+    endedAt: live ? null : (s.ended_at || s.canceled_at || s.updated_at),
+  };
+}
+
 export function createEntitlements(db, { limitsOn }) {
   const applies = (user) => limitsOn() && !isStaff(user.role);
   const used = async (key, userId) => (await USAGE[key](db, userId)).n;
@@ -39,25 +62,55 @@ export function createEntitlements(db, { limitsOn }) {
       : `The ${planName(code)} plan doesn't include ${BENEFITS[key].label.toLowerCase()}. Upgrade to get access.`,
     "upgrade_required", { feature: key, limit, plan: code, upgradeTo: upgradesFor(code, key) });
 
+  const planFor = async (user) => (applies(user) ? (await currentPlan(db, user.id)).code : null);
+
   return {
+    applies,
+    upgradeRequired,
     // Throws "upgrade required" when adding one more `key` would go past the member's plan.
-    async checkRoom(user, key) {
-      if (!applies(user)) return;
-      const { code } = await currentPlan(db, user.id);
+    // `count` overrides the usage counter (for limits counted per item, e.g. listings in one shortlist).
+    async checkRoom(user, key, count) {
+      const code = await planFor(user);
+      if (!code) return;
       const limit = PLANS[code].benefits[key];
       if (limit === null) return;
-      if (limit > 0 && (await used(key, user.id)) < limit) return;
+      const n = count !== undefined ? count : await used(key, user.id);
+      if (limit > 0 && n < limit) return;
       throw upgradeRequired(code, key, limit);
     },
-    // A member's plan, where it comes from, what it includes and how much of it is in use.
+    // Throws "upgrade required" when the member's plan doesn't include `key` at all.
+    async checkFeature(user, key) {
+      const code = await planFor(user);
+      if (!code) return;
+      const v = PLANS[code].benefits[key];
+      if (v === true || v === null || (Array.isArray(v) ? v.length > 0 : v > 0)) return;
+      throw upgradeRequired(code, key, 0);
+    },
+    // The benefit value that applies to this member: their plan's, or "unlimited" when limits don't apply.
+    async benefit(user, key) {
+      const code = await planFor(user);
+      return code ? PLANS[code].benefits[key] : unlimited(key);
+    },
+    usage: used,
+    // A member's plan, where it comes from, what it includes and how much of it is in use, plus their
+    // most recent subscription (even an ended one, so the account page can say what happened).
     async summary(user) {
       const plan = await currentPlan(db, user.id);
       const usage = {};
       for (const key of Object.keys(USAGE)) usage[key] = await used(key, user.id);
+      const latest = plan.subscription || await db.get("select * from subscriptions where user_id = ? order by updated_at desc limit 1", user.id);
       return {
         plan: plan.code, planName: planName(plan.code), source: plan.source, expiresAt: plan.expiresAt,
         limitsOn: applies(user), benefits: PLANS[plan.code].benefits, usage,
+        subscription: subscriptionOut(latest),
+        hasBilling: !!user.stripe_customer_id,
       };
     },
   };
+}
+
+// What "no limit" means for each kind of benefit when limits are switched off.
+function unlimited(key) {
+  const v = PLANS.enterprise.benefits[key];
+  return Array.isArray(v) ? v : typeof v === "boolean" ? true : null;
 }

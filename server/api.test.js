@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -348,7 +348,7 @@ test("security basics: malformed cookies, unknown API routes, headers", async ()
 test("migrations and sample data run only once", async () => {
   assert.deepEqual(await migrate(db), [], "nothing left to apply");
   assert.equal(await seedProperties(db), 0, "sample listings aren't added twice");
-  assert.equal((await db.get("select count(*)::int as n from schema_migrations")).n, 3);
+  assert.equal((await db.get("select count(*)::int as n from schema_migrations")).n, readdirSync(new URL("./migrations/", import.meta.url)).filter((f) => f.endsWith(".sql")).length);
   const rls = await db.all("select relname from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and not relrowsecurity");
   assert.deepEqual(rls, [], "row-level security is on for every table");
 });
@@ -374,7 +374,7 @@ test("scheduled clean-up needs the cron secret and removes expired rows", async 
     assert.equal(r.status, 200);
     assert.ok((await r.json()).removed.sessions >= 1);
     assert.equal(await db.get("select 1 from sessions where token_hash = 'expired-session'"), undefined);
-    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox"]);
+    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox", "stripeEvents"]);
   } finally { delete process.env.CRON_SECRET; }
 });
 
@@ -692,7 +692,7 @@ test("accounts: staff become admins on upgrade, suspended accounts are locked ou
       insert into schema_migrations (name) values ('001_initial.sql'), ('002_contact_messages.sql');`);
     await d.run(`insert into users (email, name, password_hash, role, email_verified) values
       ('old-staff@x.com', 'Old Staff', 'x', 'staff', true), ('old-member@x.com', 'Old Member', 'x', 'member', true)`);
-    assert.deepEqual(await migrate(d), ["003_roles_and_plans.sql"]);
+    assert.deepEqual(await migrate(d), ["003_roles_and_plans.sql", "004_billing.sql"]);
     assert.deepEqual(await d.all("select email, role, status from users order by id"), [
       { email: "old-staff@x.com", role: "admin", status: "active" },
       { email: "old-member@x.com", role: "member", status: "active" },
