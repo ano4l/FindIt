@@ -35,15 +35,22 @@ function popupCard(p) {
   return el;
 }
 
-export default function ResultsMap({ search }) {
+export default function ResultsMap({ search, onList }) {
   const box = useRef(null);
   const map = useRef(null);
   const [state, setState] = useState({ status: "loading" });
+  const [trouble, setTrouble] = useState(""); // "start": the map couldn't be created; "background": its tiles didn't load
 
   // One map for the life of the view; its pins are replaced when the search changes.
   useEffect(() => {
-    const m = new MapLibre({ container: box.current, style: STYLE, center: HOUSTON, zoom: 10, attributionControl: { compact: true } });
+    let m;
+    // Browsers without WebGL (or with graphics acceleration switched off) can't create a map at all.
+    try { m = new MapLibre({ container: box.current, style: STYLE, center: HOUSTON, zoom: 10, attributionControl: { compact: true } }); }
+    catch (e) { console.warn("[map]", e?.message || e); setTrouble("start"); return undefined; }
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    // Until the map's style has arrived there is nothing to put pins on, so a failure before then is
+    // worth telling the visitor about. Later errors (one missing tile, say) are left alone.
+    m.on("error", (e) => { if (!map.current) { console.warn("[map]", e?.error?.message || e); setTrouble("background"); } });
     if (import.meta.env.DEV) window.__resultsMap = m; // for debugging in the browser console
     // "style.load" rather than "load": "load" waits for every basemap tile, so one slow tile server would
     // keep the pins off the map. The pins only need the style itself.
@@ -70,6 +77,7 @@ export default function ResultsMap({ search }) {
         m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
       }
       map.current = m;
+      setTrouble("");
       setState((s) => ({ ...s, ready: true }));
     });
     return () => { map.current = null; m.remove(); };
@@ -107,7 +115,13 @@ export default function ResultsMap({ search }) {
       {state.status === "error" && (state.error.code === "upgrade_required" ? <UpgradePrompt error={state.error} />
         : state.error.status === 401 ? <p className="form-error" role="alert">{state.error.message} <a href={`/signin?next=${encodeURIComponent(`/apartments${search}`)}`}>Sign in</a></p>
         : <p className="form-error" role="alert">{state.error.message}</p>)}
-      <div className="map-box" ref={box} role="region" aria-label="Map of matching apartments. The list view shows the same results." />
+      {trouble && (
+        <p className="form-error" role="alert">
+          {trouble === "start" ? "This browser couldn’t draw the map." : "The map’s background is taking a long time to load, or couldn’t be loaded."} The list has the same apartments.
+          {onList && <> <button type="button" className="link-button" onClick={onList}>Show the list</button></>}
+        </p>
+      )}
+      <div className="map-box" ref={box} role="region" aria-label="Map of matching apartments. The list view shows the same results." hidden={trouble === "start"} />
       {d && (
         <p className="map-note" role="status">
           {d.points.length} of {d.total} apartment{d.total === 1 ? "" : "s"} shown on the map.
@@ -128,7 +142,9 @@ export function LocationPicker({ propertyId, location, onChange }) {
   const [error, setError] = useState("");
   useEffect(() => {
     const start = location ? [location.lng, location.lat] : HOUSTON;
-    const m = new MapLibre({ container: box.current, style: STYLE, center: start, zoom: location ? 15 : 10, attributionControl: { compact: true } });
+    let m;
+    try { m = new MapLibre({ container: box.current, style: STYLE, center: start, zoom: location ? 15 : 10, attributionControl: { compact: true } }); }
+    catch (e) { console.warn("[map]", e?.message || e); setError("This browser couldn’t draw the map, so the pin can’t be moved here. The address lookup still works."); return undefined; }
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
     const mk = new Marker({ draggable: true, color: "#0d2943" }).setLngLat(start).addTo(m);
     mk.on("dragend", async () => {

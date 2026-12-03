@@ -10,14 +10,20 @@ import { HttpError } from "./http.js";
 // Stripe subscription statuses that keep a plan. "past_due" keeps it while Stripe retries the card;
 // unpaid, canceled, incomplete, incomplete_expired and paused drop the member to Free.
 export const PAID_STATUSES = ["active", "trialing", "past_due"];
+// The same test in SQL, for the subscriptions table. A row whose paid period ended more than a week ago
+// no longer counts even if it still says "active": Stripe always moves a running subscription into its
+// next period, so a row like that means a webhook was missed (the daily re-check then corrects it).
+export const PAID_SQL = "status in ('active', 'trialing', 'past_due') and (current_period_end is null or current_period_end > now() - interval '7 days')";
 
 // The plan a member has right now: the best of their paid subscriptions and active staff grants,
 // otherwise Free. A subscription wins a tie with a grant, so its renewal details are the ones shown.
 export async function currentPlan(db, userId) {
-  const subs = await db.all(`select * from subscriptions where user_id = ? and status in ('active', 'trialing', 'past_due')
-    order by updated_at desc`, userId);
-  const grants = await db.all(`select plan, expires_at from plan_grants
-    where user_id = ? and revoked_at is null and (expires_at is null or expires_at > now())`, userId);
+  // Both lookups go out together: this runs on every page load, so each saved round trip counts.
+  const [subs, grants] = await Promise.all([
+    db.all(`select * from subscriptions where user_id = ? and ${PAID_SQL} order by updated_at desc`, userId),
+    db.all(`select plan, expires_at from plan_grants
+    where user_id = ? and revoked_at is null and (expires_at is null or expires_at > now())`, userId),
+  ]);
   let best = { code: "free", source: "free", expiresAt: null, subscription: null };
   for (const s of subs) {
     if (PLANS[s.plan] && planRank(s.plan) > planRank(best.code)) best = { code: s.plan, source: "subscription", expiresAt: null, subscription: s };
@@ -82,6 +88,21 @@ export function createEntitlements(db, { limitsOn }) {
       if (limit > 0 && n < limit) return;
       throw upgradeRequired(code, key, limit);
     },
+    // Runs `add(tx)` only if the member has room for one more `key`. The count and the insert happen
+    // together under a lock for that member, so several requests sent at the same moment are counted one
+    // after another and can't all slip under the limit. `max` is a ceiling for everyone, whatever the
+    // plan, and `full` the error to throw when it's reached. Use only `tx` inside `add`.
+    async withRoom(user, key, add, { max = null, full = null } = {}) {
+      const code = await planFor(user);
+      const limit = code ? PLANS[code].benefits[key] : null;
+      return db.transaction(async (tx) => {
+        await tx.get("select pg_advisory_xact_lock(724002, ?::int)", user.id);
+        const n = (await USAGE[key](tx, user.id)).n;
+        if (limit !== null && !(limit > 0 && n < limit)) throw upgradeRequired(code, key, limit);
+        if (max !== null && n >= max) throw full;
+        return add(tx);
+      });
+    },
     // Throws "upgrade required" when the member's plan doesn't include `key` at all.
     async checkFeature(user, key) {
       const code = await planFor(user);
@@ -117,9 +138,9 @@ export function createEntitlements(db, { limitsOn }) {
     // A member's plan, where it comes from, what it includes and how much of it is in use, plus their
     // most recent subscription (even an ended one, so the account page can say what happened).
     async summary(user) {
-      const plan = await currentPlan(db, user.id);
-      const usage = {};
-      for (const key of Object.keys(USAGE)) usage[key] = await used(key, user.id);
+      const keys = Object.keys(USAGE);
+      const [plan, ...counts] = await Promise.all([currentPlan(db, user.id), ...keys.map((key) => used(key, user.id))]);
+      const usage = Object.fromEntries(keys.map((key, i) => [key, counts[i]]));
       const latest = plan.subscription || await db.get("select * from subscriptions where user_id = ? order by updated_at desc limit 1", user.id);
       return {
         plan: plan.code, planName: planName(plan.code), source: plan.source, expiresAt: plan.expiresAt,

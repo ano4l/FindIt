@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { ArrowRight, Building2, Check, Clock, ExternalLink, Plus, Search } from "lucide-react";
 import { AVAILABILITY, isStale, money } from "../shared/catalog.js";
 import { api, daysAgo, formatDate } from "./api.js";
-import { Freshness, Link, go, usePageTitle } from "./ui.jsx";
+import { Freshness, Link, Loading, go, usePageTitle } from "./ui.jsx";
 import { EMPTY_PROPERTY, ListingFields, formBody, toForm } from "./listing-form.jsx";
 
 const FIELD_NAMES = {
@@ -67,10 +67,10 @@ export function ProviderPortal() {
   const [tab, setTab] = useState("listings");
   const [editing, setEditing] = useState(null);
   const [notice, setNotice] = useState("");
-  const load = () => api.provider.get().then(setData).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, []);
-  if (error) return <main className="page-shell route-page"><p className="form-error" role="alert">{error}</p></main>;
-  if (!data) return <main className="page-shell route-page"><p role="status">Loading the provider portal…</p></main>;
+  const load = () => { setError(""); return api.provider.get().then(setData).catch((e) => setError(e.message)); };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A failed first load can be tried again; a failed refresh later keeps the portal on screen.
+  if (!data) return <main className="page-shell route-page"><Loading what="the provider portal" error={error} onRetry={load} /></main>;
   const p = data.provider;
   if (!p || p.status !== "approved") {
     return (
@@ -92,6 +92,7 @@ export function ProviderPortal() {
       <h1>{p.name}</h1>
       <p className="account-muted">{p.trusted ? "Your changes go live straight away." : "Availability and rents go live straight away; new listings and other changes are checked by FindIt first."}</p>
       {notice && <p className="form-ok" role="status">{notice}</p>}
+      {error && <p className="form-error" role="alert">We couldn’t refresh this page. {error} <button type="button" className="link-button" onClick={load}>Try again</button></p>}
       {editing ? <ListingEditor id={editing} trusted={p.trusted} onCancel={() => setEditing(null)} onDone={done} /> : (
         <>
           <nav className="account-tabs" aria-label="Provider portal">
@@ -149,11 +150,13 @@ function ListingEditor({ id, trusted, onCancel, onDone }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [confirmAvailability, setConfirmAvailability] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setError("");
     // The form starts from the listing with any waiting changes already in it, so they aren't lost.
     api.provider.listing(id).then((r) => { setForm({ ...toForm(r.pending?.proposed || r.property), photoRights: false }); setPending(r.pending); }).catch((e) => setError(e.message));
-  }, [id]);
-  if (!form) return error ? <p className="form-error" role="alert">{error}</p> : <p role="status">Loading the listing…</p>;
+  }, [id, attempt]);
+  if (!form) return <><Loading what="the listing" error={error} onRetry={() => setAttempt((n) => n + 1)} /><button type="button" className="link-button" onClick={onCancel}>← Back to my listings</button></>;
   async function save(e) {
     e.preventDefault(); setBusy(true); setError("");
     try {

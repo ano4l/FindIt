@@ -20,7 +20,9 @@ Without `RESEND_API_KEY`, confirmation and password-reset emails are printed in 
 
 Set `DATABASE_URL` (and the `SUPABASE_*` variables) to run the same commands against Supabase instead.
 
-Run the tests: `pnpm test` (in-process Postgres). `TEST_DATABASE_URL=postgres://…` runs them against an empty real Postgres instead.
+Run the tests: `pnpm test` (in-process Postgres). `TEST_DATABASE_URL=postgres://…` runs them against an empty real Postgres instead (never a database with data you want: the tests delete rows).
+
+Browser tests: `pnpm test:e2e` builds the site and clicks through the main journeys in a real browser (pay for a plan, hit a limit and upgrade, get an alert email and unsubscribe, share a shortlist, a provider's listing going through staff review, the assistant, the map, an ended session, and the phone layout). They run against a throwaway in-memory site with stand-ins for Stripe, Claude, email and the geocoder (`e2e/server.js`), so they need no keys and touch nothing real. The first time, either download Playwright's browser with `pnpm exec playwright install chromium`, or use a browser you already have by setting `PW_CHANNEL` to `msedge` or `chrome` (PowerShell: `$env:PW_CHANNEL='msedge'; pnpm test:e2e`).
 
 ## Deploying: Supabase + Vercel + Resend
 
@@ -65,13 +67,23 @@ Members pay on Stripe's own checkout page and manage their card, receipts and ca
 
 How it fits together: every webhook makes FindIt read the subscription or invoice fresh from Stripe and store it (tables `subscriptions` and `invoices`), so repeated or out-of-order events can't leave a wrong state. When a member returns from checkout the page asks Stripe directly too, so their plan shows at once even before the webhook arrives. A member's plan is the best of their active subscription (`active`, `trialing`, or `past_due` while Stripe retries a card) and any plan staff have granted.
 
+Safeguards worth knowing about:
+- A subscription belongs to the account that owns its Stripe customer. Ids carried in Stripe metadata are never used to decide whose it is.
+- The plan comes from the price: its lookup key, then the prices FindIt has already seen (table `stripe_prices`), then `findit_plan` in the price's metadata. When you replace a price, move the lookup key to it **or** add metadata `findit_plan` = `starter`, `professional` or `power` to the new price, so members who switch to it in the portal get the right plan.
+- Starting a checkout closes any other checkout the member left open, so two can't both be paid. If a member still ends up with two paid subscriptions, it is recorded once in the staff activity log ("duplicate subscription") so one can be refunded.
+- Once a day (with the clean-up job) FindIt re-reads from Stripe every subscription that looks out of date, so a missed webhook corrects itself. A subscription whose paid period ended more than 7 days ago no longer counts as paid, whatever its stored status says.
+- Plan limits are counted and enforced in one step, so two requests sent at the same moment can't both slip under a limit.
+
 **Trying payments locally:** set `STRIPE_SECRET_KEY` (a test key) in the shell before `pnpm dev:server`. Returning from checkout already updates the plan; to receive webhooks too, run the Stripe CLI with `stripe listen --forward-to localhost:3001/api/billing/webhook` and set the `whsec_…` it prints as `STRIPE_WEBHOOK_SECRET`. Use Stripe's test cards (4242 4242 4242 4242) and test clocks to try renewals and failed payments.
 
 ### Email alerts
 
 Members on a plan with alerts can turn them on for any saved search. When staff publish a listing, mark it available or coming soon, or lower its lowest rent, FindIt records a listing event. A daily job (`/api/cron/alerts`, 13:00 UTC, about 7am in Houston) sends each member one digest email covering all their searches (at most 10 listings, then "see all"), and never sends the same change twice.
 - Needs email switched on (`RESEND_API_KEY`). While email is off the job is skipped and nothing is marked as sent; alerts never cover changes older than 7 days.
-- Every alert email has a "stop alerts for this search" link, a "stop all alerts" link and one-click unsubscribe headers (`List-Unsubscribe`), which Gmail and Yahoo require. The links are signed with `LINK_SIGNING_SECRET` (any long random string; falls back to `CRON_SECRET`). Members can also pause all alerts under Account → Searches.
+- Alerts only go to an address its owner has confirmed by opening a link. Accounts created while email was off haven't done that: they see a notice under Account → Searches with "Email me a confirmation link", and staff see "Address not proven" beside the account.
+- Turning alerts on for a search (or resuming after a pause) starts from that moment; older changes aren't sent as a backlog. Each reason in the email is checked against the listing as it is when the email goes out, so a corrected typo or a listing since withdrawn isn't announced.
+- Only one alerts run works at a time, each run stops after about 45 seconds and picks up next time (longest-waiting members first), and every email carries an idempotency key, so a retry after a failure can't send the same digest twice.
+- Every alert email has a "stop alerts for this search" link, a "stop all alerts" link and one-click unsubscribe headers (`List-Unsubscribe`), which Gmail and Yahoo require. The links are signed with `LINK_SIGNING_SECRET` (any long random string; falls back to `CRON_SECRET`). On the hosted site one of the two must be set: there is no built-in key, and without one alert emails can't be made. Members can also pause all alerts under Account → Searches.
 - "Instant" alerts (Power User and above) need an hourly run, which needs **Vercel Pro** (Hobby only allows daily cron jobs and rejects a deployment that asks for more). On Pro, add `{ "path": "/api/cron/alerts?frequency=instant", "schedule": "0 * * * *" }` to `crons` in `vercel.json`. Until then instant searches are included in the daily email.
 - Set up SPF, DKIM (from Resend) and a DMARC record for the sending domain before alerts go to real members.
 
@@ -84,10 +96,12 @@ The Apartments page has a **List | Map** toggle (`?view=map`, so map searches ca
 "Ask FindIt" appears for signed-in members once `ANTHROPIC_API_KEY` is set. It answers from FindIt's own published listings through two read-only tools (search, and one listing's details) on the Claude Messages API, streaming its answer; the listing cards in the chat are built from the database, not from the model's words. The system prompt covers availability (always with its checked date, never promised), no negotiation or legal advice, fair housing, and treating listing text as data. Conversations are stored on the server and deleted 7 days after the last message (the daily clean-up does this); each member has a monthly message cap from their plan (`ASSISTANT_BETA_MONTHLY_CAP`, default 30, while plan limits are off). Set a monthly spend limit in the Anthropic console as well.
 - **Choosing the model:** `pnpm assistant:eval` runs 50 checks (searches, help questions, availability promises, negotiation, fair-housing and prompt-injection cases) against the sample listings, with real API calls (roughly a couple of dollars a run). Compare `--model claude-opus-5-5 --effort low` with cheaper options such as `--model claude-sonnet-5-5` or `--model claude-haiku-5-5`, then set `ASSISTANT_MODEL` and `ASSISTANT_EFFORT`. Re-run it whenever the prompt or model changes.
 - The API function may run for up to 60 seconds (`vercel.json`), enough for a streamed answer.
+- **Spend limits:** besides each member's monthly cap, one member can have only one answer in progress and six a minute, a message counts towards the cap as soon as Claude is called (even if the answer then fails), and the whole site stops answering for the day after `ASSISTANT_DAILY_LIMIT` messages (default 2,000; the server log says when it is hit). Set a monthly spend limit in the Anthropic console too.
+- **Declined answers:** if the model declines a question, the API retries it once on a second model (the Claude API's "fallbacks" option, a beta) before FindIt gives its fixed polite answer. If the API turns the option down, FindIt carries on without it; `ASSISTANT_FALLBACK=off` switches it off.
 
 How it runs on Vercel:
 - The built React app is served from Vercel's CDN; `vercel.json` sends `/api/*` to the Express app in `api/index.js` and every other path to the app shell. Security headers and the Content-Security-Policy are set in `vercel.json`.
-- Three daily Vercel Cron jobs, all protected by `CRON_SECRET`: `/api/cron/backup` saves a copy of the data (see *Backups*), `/api/cron/prune` clears expired sessions, email links, old rate-limit records, old listing events and old share links, and `/api/cron/alerts` sends alert emails (see *Email alerts*). Each run is recorded in `job_runs`.
+- Four Vercel Cron jobs, all protected by `CRON_SECRET`: daily, `/api/cron/backup` saves a copy of the data (see *Backups*), `/api/cron/prune` clears expired sessions, email links, old rate-limit records, old listing events and old share links and then re-checks out-of-date subscriptions with Stripe, and `/api/cron/alerts` sends alert emails (see *Email alerts*); weekly, `/api/cron/provider-nudge` reminds providers whose listings haven't been confirmed lately. Each run is recorded in `job_runs` and shown under Staff → System.
 - Private beta: every page carries a "noindex" tag, so search engines don't list the site. When it is ready to be found publicly, set `FINDIT_ALLOW_INDEXING=true` for Production in Vercel and redeploy.
 - Photos are resized in the browser (max 2,000 px, JPEG) before upload, because Vercel caps request bodies at 4.5 MB; the API checks each file is a real image and stores it in Supabase Storage.
 
@@ -155,9 +169,12 @@ The 12 apartment listings and 6 locator profiles are fictional and labelled “S
 
 ## Known limits
 
-- Automated tests cover the API (`pnpm test`); the screens are checked by hand in a browser. There is no browser test suite or CI yet.
-- Search runs in memory over published listings — fine for the beta's hundreds of listings; move filtering into SQL before tens of thousands.
+- Automated tests cover the API (`pnpm test`) and the main journeys in a browser (`pnpm test:e2e`). The browser tests run on your computer; CI doesn't run them yet.
+- Search (filters, sorting and paging) runs in the database (`server/search.js`) and loads only the page being shown. Words typed into the search box are matched by reading the name and address of each published listing, which is fine for thousands of listings; add a text index before tens of thousands. `server/search.test.js` checks the database search against the in-memory one (still used for alert matching) on hundreds of random filter combinations, so change the two together.
+- Signing in is limited per address (30 tries in 15 minutes) as well as per connection, so someone hammering one account can lock its owner out for up to 15 minutes. That is the accepted trade-off against password guessing.
+- A provider's photos must be uploaded to FindIt (links to pictures elsewhere are refused, because the picture could be swapped after review); staff can still use links.
+- `pnpm staff`, `pnpm grant-plan` and the other scripts refuse to run against a hosted database whose structure is behind the code (run `pnpm db:setup` first), rather than changing it as a side effect.
 - Free Supabase projects pause after a period of inactivity; use a paid plan for anything client-facing.
-- CI (`.github/workflows/ci.yml`) runs the API tests and the build on every pull request; there are no browser tests yet.
+- CI (`.github/workflows/ci.yml`) runs the API tests and the build on every pull request.
 - Launch steps (accounts, keys, policies, content, go-live) are in [`docs/launch-checklist.md`](docs/launch-checklist.md); support how-tos in [`docs/runbook.md`](docs/runbook.md).
 - `pnpm samples:remove --yes` takes the sample listings and locators off a site before launch.

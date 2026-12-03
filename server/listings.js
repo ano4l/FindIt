@@ -63,7 +63,7 @@ export function parseLocator(body, { partial = false } = {}) {
 
 // Splits a location search into the words that must all appear. "Houston", "TX" and "Texas" are dropped
 // because every record is in the Houston area, so "Montrose, Houston" and "Houston, TX 77008" both work.
-const searchTerms = (q) => clean(q, 100).toLowerCase().split(/[\s,]+/).filter((t) => t && !["houston", "tx", "texas"].includes(t));
+export const searchTerms = (q) => clean(q, 100).toLowerCase().split(/[\s,]+/).filter((t) => t && !["houston", "tx", "texas"].includes(t));
 
 export function searchLocators(rows, q) {
   const terms = searchTerms(q.q);
@@ -251,7 +251,8 @@ export function searchProperties(rows, f, today = nowIso().slice(0, 10)) {
     out.push({ ...p, match: planFilter ? { plans: matching.length, rentFrom: rents.length ? Math.min(...rents) : null } : null });
   }
   const fromPrice = (p) => p.match?.rentFrom ?? p.summary.rent?.[0] ?? null;
-  const byNullLast = (a, b, dir) => (a == null ? 1 : b == null ? -1 : (a - b) * dir);
+  // Listings without the number being sorted on go last, keeping their order among themselves.
+  const byNullLast = (a, b, dir) => (a == null ? (b == null ? 0 : 1) : b == null ? -1 : (a - b) * dir);
   const sorters = {
     recommended: (a, b) => (b.featured - a.featured) || (AVAILABILITY_RANK[a.availability] - AVAILABILITY_RANK[b.availability]) || b.lastUpdated.localeCompare(a.lastUpdated),
     "price-asc": (a, b) => byNullLast(fromPrice(a), fromPrice(b), 1),

@@ -31,11 +31,12 @@ async function readEvents(response, onEvent) {
   }
 }
 
-function Cards({ group }) {
+function Cards({ group, onNavigate }) {
+  const open = (e, url) => { e.preventDefault(); onNavigate(); go(url); };
   return (
     <div className="ask-cards">
       {group.listings.map((l) => (
-        <a key={l.id} className="ask-card" href={`/apartments/${encodeURIComponent(l.id)}`} onClick={(e) => { e.preventDefault(); go(`/apartments/${encodeURIComponent(l.id)}`); }}>
+        <a key={l.id} className="ask-card" href={`/apartments/${encodeURIComponent(l.id)}`} onClick={(e) => open(e, `/apartments/${encodeURIComponent(l.id)}`)}>
           {l.photo ? <img src={l.photo} alt="" /> : <span className="ask-card-photo" aria-hidden="true" />}
           <span className="ask-card-text">
             <strong>{l.name}</strong>
@@ -45,7 +46,7 @@ function Cards({ group }) {
         </a>
       ))}
       {group.kind === "search" && group.searchUrl && (
-        <button className="link-button" onClick={() => go(group.searchUrl)}>Show {group.total > group.listings.length ? `all ${group.total} results` : "these results"} <ArrowRight size={13} /></button>
+        <button type="button" className="link-button" onClick={(e) => open(e, group.searchUrl)}>Show {group.total > group.listings.length ? `all ${group.total} results` : "these results"} <ArrowRight size={13} /></button>
       )}
     </div>
   );
@@ -57,96 +58,146 @@ export function AssistantLauncher() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [announce, setAnnounce] = useState(""); // each finished answer, read out once by screen readers
   const list = useRef(null);
   const input = useRef(null);
+  const panel = useRef(null);
+  const launcher = useRef(null);
+  const request = useRef(null); // the answer being streamed, so it can be cancelled
+  const turn = useRef(0);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
-    if (!open || state) return;
+    if (!open || state) return undefined;
+    let live = true;
     api.assistant.get()
-      .then((r) => setState({ conversationId: r.conversation?.id || null, items: r.conversation?.display || [], remaining: r.remaining, cap: r.cap, full: !!r.conversation?.full, retentionDays: r.retentionDays }))
-      .catch((e) => setError(e));
+      .then((r) => live && setState({ conversationId: r.conversation?.id || null, items: r.conversation?.display || [], remaining: r.remaining, cap: r.cap, full: !!r.conversation?.full, retentionDays: r.retentionDays }))
+      .catch((e) => live && setError(e));
+    return () => { live = false; };
   }, [open, state]);
   useEffect(() => { list.current?.scrollTo({ top: list.current.scrollHeight }); }, [state?.items]);
-  useEffect(() => { if (open) setTimeout(() => input.current?.focus(), 50); }, [open]);
+  // Keyboard focus follows the panel: into it when it opens (the question box once it's ready), and back
+  // to the button that opened it when it closes.
+  const ready = !!state;
+  useEffect(() => {
+    if (open) { wasOpen.current = true; (ready && !state.full ? input.current : panel.current)?.focus(); }
+    else if (wasOpen.current) { wasOpen.current = false; launcher.current?.focus(); }
+  }, [open, ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open) return undefined;
     const close = (e) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("keydown", close);
     return () => document.removeEventListener("keydown", close);
   }, [open]);
+  // Leaving the page (or signing out) stops an answer that is still being written.
+  useEffect(() => () => request.current?.abort(), []);
 
-  // Adds to the assistant's answer in progress (the last item).
-  const update = (fn) => setState((s) => { const items = [...s.items]; items[items.length - 1] = fn(items[items.length - 1]); return { ...s, items }; });
+  // Adds to the answer in progress, if it is still the last message (the member may have started over).
+  const update = (id, fn) => setState((s) => {
+    const last = s.items.at(-1);
+    if (!last || last.turn !== id) return s;
+    return { ...s, items: [...s.items.slice(0, -1), fn(last)] };
+  });
+
   async function send(message) {
     const q = message.trim();
-    if (!q || busy) return;
-    setBusy(true); setError(null); setText("");
-    setState((s) => ({ ...s, items: [...s.items, { role: "user", text: q }, { role: "assistant", text: "", cards: [], pending: true }] }));
+    if (!q || busy || !state) return;
+    const id = ++turn.current;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true); setError(null); setText(""); setAnnounce("");
+    setState((s) => ({ ...s, items: [...s.items, { role: "user", text: q }, { role: "assistant", text: "", cards: [], pending: true, turn: id }] }));
+    let started = false, finished = false, conversationId = null, answer = "";
     try {
       const r = await fetch("/api/assistant/messages", {
-        method: "POST", credentials: "same-origin",
+        method: "POST", credentials: "same-origin", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-Requested-With": "findit" },
         body: JSON.stringify({ message: q, conversationId: state.conversationId || undefined }),
       });
       if (!r.ok) {
         const data = await r.json().catch(() => ({}));
-        const e = new Error(data.error || "The assistant couldn't answer just now."); e.code = data.code; e.data = data;
+        const e = new Error(data.error || "The assistant couldn't answer just now."); e.code = data.code; e.status = r.status; e.data = data;
         throw e;
       }
+      started = true;
       await readEvents(r, (event, data) => {
-        if (event === "conversation") setState((s) => ({ ...s, conversationId: data.id }));
-        if (event === "text") update((m) => ({ ...m, text: m.text + data.delta }));
-        if (event === "listings") update((m) => ({ ...m, cards: [...m.cards, data] }));
-        if (event === "done") { update((m) => ({ ...m, pending: false })); setState((s) => ({ ...s, remaining: data.remaining, full: data.full })); }
-        if (event === "error") update((m) => ({ ...m, pending: false, error: data.message }));
+        if (event === "conversation") conversationId = data.id;
+        if (event === "text") { answer += data.delta; update(id, (m) => ({ ...m, text: m.text + data.delta })); }
+        if (event === "listings") update(id, (m) => ({ ...m, cards: [...m.cards, data] }));
+        if (event === "done") {
+          finished = true;
+          update(id, (m) => ({ ...m, pending: false }));
+          // The conversation only exists on the server once an answer has finished, so its id is kept from then.
+          setState((s) => (s.items.at(-1)?.turn === id ? { ...s, conversationId: conversationId || s.conversationId, remaining: data.remaining, full: data.full } : s));
+          setAnnounce(answer);
+        }
+        if (event === "error") { finished = true; update(id, (m) => ({ ...m, pending: false, error: data.message })); }
       });
+      if (!finished) update(id, (m) => ({ ...m, pending: false, error: "The answer was cut off. Please ask again." }));
     } catch (e) {
-      // Nothing was answered: take the question back off the list and show why.
-      setState((s) => ({ ...s, items: s.items.slice(0, -2) }));
-      setText(q); setError(e);
-    } finally { setBusy(false); }
+      if (controller.signal.aborted) return; // started over, or left the page
+      if (started) update(id, (m) => ({ ...m, pending: false, error: "The connection dropped before the answer finished. Please ask again." }));
+      else {
+        // Nothing was answered: take the question back off the list, put it back in the box and say why.
+        // A conversation the server no longer has (they last 7 days) is dropped, so asking again starts a new one.
+        setState((s) => ({ ...s, items: s.items.at(-1)?.turn === id ? s.items.slice(0, -2) : s.items, ...(e.status === 404 ? { conversationId: null } : {}) }));
+        setText(q); setError(e);
+      }
+    } finally {
+      if (request.current === controller) { request.current = null; setBusy(false); }
+    }
   }
   const startOver = async () => {
-    if (state?.conversationId) await api.assistant.forget(state.conversationId).catch(() => {});
-    setState((s) => ({ ...s, conversationId: null, items: [], full: false })); setError(null);
+    request.current?.abort(); request.current = null;
+    setBusy(false); setError(null); setAnnounce("");
+    const old = state?.conversationId;
+    setState((s) => ({ ...s, conversationId: null, items: [], full: false }));
+    if (old) await api.assistant.forget(old).catch(() => {});
+    input.current?.focus();
   };
+  // On a phone the panel fills the screen, so following a link from an answer closes it.
+  const followed = () => { if (window.matchMedia("(max-width: 560px)").matches) setOpen(false); };
 
   return (
     <>
-      {!open && <button className="ask-launcher" onClick={() => setOpen(true)}><Sparkles size={17} /> Ask FindIt</button>}
+      {!open && <button type="button" ref={launcher} className="ask-launcher" onClick={() => setOpen(true)}><Sparkles size={17} /> Ask FindIt</button>}
       {open && (
-        <section className="ask-panel" role="dialog" aria-label="Ask FindIt">
+        <section className="ask-panel" role="dialog" aria-label="Ask FindIt" tabIndex={-1} ref={panel}>
           <header>
             <strong><Sparkles size={16} /> Ask FindIt</strong>
             <div>
-              {state?.items.length > 0 && <button className="icon-button" onClick={startOver} title="New conversation" aria-label="Start a new conversation"><Plus size={16} /></button>}
-              <button className="icon-button" onClick={() => setOpen(false)} aria-label="Close the assistant"><X size={16} /></button>
+              {state?.items.length > 0 && <button type="button" className="icon-button" onClick={startOver} title="New conversation" aria-label="Start a new conversation"><Plus size={16} /></button>}
+              <button type="button" className="icon-button" onClick={() => setOpen(false)} aria-label="Close the assistant"><X size={16} /></button>
             </div>
           </header>
-          <div className="ask-messages" ref={list} aria-live="polite">
+          <div className="ask-messages" ref={list}>
             {!state && !error && <p className="ask-muted" role="status">One moment…</p>}
             {state && state.items.length === 0 && (
               <div className="ask-welcome">
                 <p>Ask about Houston apartments on FindIt in your own words, or about how FindIt works.</p>
-                {SUGGESTIONS.map((s) => <button key={s} className="ask-suggestion" onClick={() => send(s)}>{s}</button>)}
+                {SUGGESTIONS.map((s) => <button type="button" key={s} className="ask-suggestion" onClick={() => send(s)}>{s}</button>)}
               </div>
             )}
             {state?.items.map((m, i) => (
               <div key={i} className={`ask-msg is-${m.role}`}>
+                <span className="visually-hidden">{m.role === "user" ? "You asked: " : "FindIt answered: "}</span>
                 {m.text && <p>{m.text}</p>}
                 {m.pending && !m.text && <p className="ask-muted">Searching FindIt…</p>}
-                {m.cards?.map((g, k) => <Cards key={k} group={g} />)}
-                {m.error && <p className="form-error">{m.error}</p>}
+                {m.cards?.map((g, k) => <Cards key={k} group={g} onNavigate={followed} />)}
+                {m.error && <p className="form-error" role="alert">{m.error}</p>}
               </div>
             ))}
           </div>
+          {/* Screen readers hear each answer once, when it is complete, not word by word as it streams. */}
+          <p className="visually-hidden" role="status">{announce}</p>
           {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} /> : <p className="form-error ask-error" role="alert">{error.message}</p>)}
           {state?.full ? (
-            <p className="ask-muted ask-full">This conversation is as long as it can get. <button className="link-button" onClick={startOver}>Start a new one</button></p>
+            <p className="ask-muted ask-full">This conversation is as long as it can get. <button type="button" className="link-button" onClick={startOver}>Start a new one</button></p>
           ) : (
             <form className="ask-form" onSubmit={(e) => { e.preventDefault(); send(text); }}>
               <label className="visually-hidden" htmlFor="ask-input">Your question</label>
-              <textarea id="ask-input" ref={input} rows={2} maxLength={2000} value={text} placeholder="e.g. 1 bedroom in Montrose under $1,600" disabled={busy || !state}
+              {/* Read-only (not disabled) while an answer streams, so the keyboard focus stays in the box. */}
+              <textarea id="ask-input" ref={input} rows={2} maxLength={2000} value={text} placeholder="e.g. 1 bedroom in Montrose under $1,600" disabled={!state} readOnly={busy}
                 onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }} />
               <button className="button button-dark" disabled={busy || !text.trim() || !state} aria-label="Send"><Send size={16} /></button>
             </form>

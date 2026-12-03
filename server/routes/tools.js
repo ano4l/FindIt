@@ -2,23 +2,24 @@
 // that share a shortlist with someone who doesn't have an account (the public /s/<link> page).
 import { HttpError, bad, clean, notFound, j } from "../http.js";
 import { newToken, hashToken } from "../security.js";
-import { propertyOut, filtersFromQuery, searchQuery, searchName, searchProperties } from "../listings.js";
+import { propertyOut, filtersFromQuery, searchQuery, searchName } from "../listings.js";
+import { countListings } from "../search.js";
 
 const RECENT_KEPT = 50;
 const MAX_SEARCHES = 200, MAX_SHORTLISTS = 500, MAX_ITEMS = 200, MAX_LINKS = 20;
 const LINK_DAYS = [7, 30, 90];
 
 export default function toolRoutes(app, ctx) {
-  const { db, needUser, entitlements, limit, origin, publishedLocatorIds, publicProperty, publishedProperties } = ctx;
+  const { db, needUser, entitlements, limit, origin, publishedLocatorIds, publicProperty } = ctx;
   const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw notFound("Not found."); return n; };
   const locked = (allowed, id) => !!allowed && !allowed.has(id);
   const readOnly = (what) => new HttpError(402, `This ${what} is over your plan's limit, so it's read-only. Upgrade, or delete some to make room.`, "upgrade_required", { feature: what === "shortlist" ? "shortlists" : "savedSearches" });
 
   /* ---------------------------------------------------- Saved searches */
-  const searchOut = (r, results, allowed) => ({
+  const searchOut = (r, counts, allowed) => ({
     id: r.id, name: r.name, query: r.query, alertsOn: !!r.alerts_on, frequency: r.frequency,
     lastOpenedAt: r.last_opened_at, createdAt: r.created_at, locked: locked(allowed, r.id),
-    ...(results ? { matches: results.length, updatedSince: results.filter((p) => p.lastUpdated > r.last_opened_at).length } : {}),
+    ...(counts ? { matches: counts.total, updatedSince: counts.changed } : {}),
   });
   const ownSearch = async (req) => {
     const r = await db.get("select * from saved_searches where id = ? and user_id = ?", idParam(req.params.id), req.user.id);
@@ -29,12 +30,17 @@ export default function toolRoutes(app, ctx) {
   // Each search with how many listings match now and how many changed since the member last opened it.
   app.get("/api/saved-searches", needUser, async (req, res) => {
     const rows = await db.all("select * from saved_searches where user_id = ? order by created_at desc", req.user.id);
-    const listings = rows.length ? await publishedProperties() : [];
     const allowed = await entitlements.allowedIds(req.user, "savedSearches");
+    // Three at a time: the database pool is small, and a member can have many searches.
+    const counts = [];
+    for (let i = 0; i < rows.length; i += 3) {
+      counts.push(...await Promise.all(rows.slice(i, i + 3).map((r) => countListings(db, filtersFromQuery(r.query), { since: r.last_opened_at }))));
+    }
     res.json({
-      searches: rows.map((r) => searchOut(r, searchProperties(listings, filtersFromQuery(r.query)), allowed)),
+      searches: rows.map((r, i) => searchOut(r, counts[i], allowed)),
       // For the alert controls: whether alerts are paused, whether email is on, and what the plan allows.
-      alerts: { paused: !!req.user.alerts_paused, emailOn: ctx.emailOn(), frequencies: await entitlements.benefit(req.user, "alerts") },
+      // Alerts are only sent to an address the member has proved is theirs (by opening a link we emailed).
+      alerts: { paused: !!req.user.alerts_paused, emailOn: ctx.emailOn(), emailProven: !!req.user.email_proven, frequencies: await entitlements.benefit(req.user, "alerts") },
     });
   });
 
@@ -43,10 +49,10 @@ export default function toolRoutes(app, ctx) {
     const query = searchQuery(f);
     const existing = await db.get("select * from saved_searches where user_id = ? and query = ?", req.user.id, query);
     if (existing) return res.json({ search: searchOut(existing), existing: true });
-    await entitlements.checkRoom(req.user, "savedSearches");
-    if ((await entitlements.usage("savedSearches", req.user.id)) >= MAX_SEARCHES) throw bad(`You can keep up to ${MAX_SEARCHES} saved searches.`);
     const name = clean(req.body.name, 80) || searchName(f);
-    const r = await db.get("insert into saved_searches (user_id, name, query) values (?,?,?) on conflict (user_id, query) do update set updated_at = now() returning *", req.user.id, name, query);
+    const r = await entitlements.withRoom(req.user, "savedSearches",
+      (tx) => tx.get("insert into saved_searches (user_id, name, query) values (?,?,?) on conflict (user_id, query) do update set updated_at = now() returning *", req.user.id, name, query),
+      { max: MAX_SEARCHES, full: bad(`You can keep up to ${MAX_SEARCHES} saved searches.`) });
     res.status(201).json({ search: searchOut(r) });
   });
 
@@ -62,7 +68,9 @@ export default function toolRoutes(app, ctx) {
       if (locked(await entitlements.allowedIds(req.user, "savedSearches"), r.id)) throw readOnly("saved search");
       await entitlements.checkAlerts(req.user, frequency);
     }
-    const row = await db.get("update saved_searches set name = ?, alerts_on = ?, frequency = ?, updated_at = now() where id = ? returning *", name, alertsOn, frequency, r.id);
+    // Alerts that are switched on start from now, not from whatever changed in the days before.
+    const row = await db.get(`update saved_searches set name = ?, alerts_on = ?, frequency = ?, updated_at = now()
+      ${alertsOn && !r.alerts_on ? ", last_alert_check_at = now()" : ""} where id = ? returning *`, name, alertsOn, frequency, r.id);
     res.json({ search: searchOut(row) });
   });
 
@@ -130,9 +138,9 @@ export default function toolRoutes(app, ctx) {
   app.post("/api/shortlists", needUser, async (req, res) => {
     const name = clean(req.body.name, 80);
     if (!name) throw bad("Give the shortlist a name.");
-    await entitlements.checkRoom(req.user, "shortlists");
-    if ((await entitlements.usage("shortlists", req.user.id)) >= MAX_SHORTLISTS) throw bad(`You can keep up to ${MAX_SHORTLISTS} shortlists.`);
-    const s = await db.get("insert into shortlists (user_id, name) values (?, ?) returning *", req.user.id, name);
+    const s = await entitlements.withRoom(req.user, "shortlists",
+      (tx) => tx.get("insert into shortlists (user_id, name) values (?, ?) returning *", req.user.id, name),
+      { max: MAX_SHORTLISTS, full: bad(`You can keep up to ${MAX_SHORTLISTS} shortlists.`) });
     res.status(201).json({ shortlist: { id: s.id, name: s.name, createdAt: s.created_at, updatedAt: s.updated_at, propertyIds: [], count: 0, cover: [], activeLinks: 0, locked: false } });
   });
 

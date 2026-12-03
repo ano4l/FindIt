@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import { AVAILABILITY, PETS, money } from "../shared/catalog.js";
 import { api, formatDate } from "./api.js";
+import { Loading } from "./ui.jsx";
 
 const FIELD_LABELS = {
   name: "Name", address: "Address", neighborhood: "Neighborhood", city: "City", zip: "ZIP", description: "Description",
@@ -30,7 +31,16 @@ function Value({ field, value }) {
 function SubmissionCard({ s, run, onDone }) {
   const [note, setNote] = useState("");
   const [publish, setPublish] = useState(true);
-  const decide = (decision) => run(() => api.admin.reviewSubmission(s.id, { decision, note, publish }), decision === "approved" ? "Change approved and applied." : "Change rejected; the provider has been told.").then((ok) => ok && onDone());
+  const [busy, setBusy] = useState("");
+  // `version` says which version of the change is on screen, so one the provider has saved since can't be
+  // approved unseen. The list is reloaded either way: after a refusal it shows the newer version.
+  const decide = async (decision) => {
+    if (busy) return;
+    setBusy(decision);
+    await run(() => api.admin.reviewSubmission(s.id, { decision, note, publish, version: s.updatedAt }), decision === "approved" ? "Change approved and applied." : "Change rejected; the provider has been told.");
+    setBusy("");
+    onDone();
+  };
   const pending = s.status === "pending";
   return (
     <article className="review-card">
@@ -64,8 +74,8 @@ function SubmissionCard({ s, run, onDone }) {
           <label>Note to the provider <small>(needed to reject)</small><textarea rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></label>
           {s.kind === "new" && <label className="check"><input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} /> Publish straight away</label>}
           <div className="form-actions">
-            <button className="button" onClick={() => decide("rejected")} disabled={!note.trim()}>Reject</button>
-            <button className="button button-dark" onClick={() => decide("approved")}>Approve</button>
+            <button className="button" onClick={() => decide("rejected")} disabled={!note.trim() || !!busy} aria-busy={busy === "rejected"}>{busy === "rejected" ? "Rejecting…" : "Reject"}</button>
+            <button className="button button-dark" onClick={() => decide("approved")} disabled={!!busy} aria-busy={busy === "approved"}>{busy === "approved" ? "Approving…" : "Approve"}</button>
           </div>
         </div>
       )}
@@ -73,17 +83,27 @@ function SubmissionCard({ s, run, onDone }) {
   );
 }
 
-export function ReviewTab({ run, setError }) {
+export function ReviewTab({ run }) {
   const [status, setStatus] = useState("pending");
   const [subs, setSubs] = useState(null);
   const [claims, setClaims] = useState(null);
+  const [failed, setFailed] = useState("");
   const [notes, setNotes] = useState({});
+  const [busyClaim, setBusyClaim] = useState(null);
   const load = () => {
-    api.admin.submissions(status).then((r) => setSubs(r.submissions)).catch((e) => setError(e.message));
-    api.admin.claims(status).then((r) => setClaims(r.claims)).catch((e) => setError(e.message));
+    setFailed("");
+    api.admin.submissions(status).then((r) => setSubs(r.submissions)).catch((e) => setFailed(e.message));
+    api.admin.claims(status).then((r) => setClaims(r.claims)).catch((e) => setFailed(e.message));
   };
-  useEffect(() => { load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
-  const decideClaim = (c, decision) => run(() => api.admin.reviewClaim(c.id, { decision, note: notes[c.id] || "" }), decision === "approved" ? "The provider now manages that listing." : "Request turned down.").then((ok) => ok && load());
+  // Changing the filter clears what was showing, so rows from the other filter are never left on screen.
+  useEffect(() => { setSubs(null); setClaims(null); load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const decideClaim = async (c, decision) => {
+    if (busyClaim) return;
+    setBusyClaim(c.id);
+    await run(() => api.admin.reviewClaim(c.id, { decision, note: notes[c.id] || "" }), decision === "approved" ? "The provider now manages that listing." : "Request turned down.");
+    setBusyClaim(null);
+    load();
+  };
   return (
     <>
       <div className="staff-toolbar">
@@ -94,10 +114,10 @@ export function ReviewTab({ run, setError }) {
         </div>
       </div>
       <h2 className="staff-h2">Listing changes from providers</h2>
-      {!subs ? <p role="status">Loading…</p> : subs.length === 0 ? <p className="account-empty">Nothing {status === "pending" ? "waiting" : "here"}.</p>
+      {!subs ? <Loading what="provider changes" error={failed} onRetry={load} /> : subs.length === 0 ? <p className="account-empty">Nothing {status === "pending" ? "waiting" : "here"}.</p>
         : <div className="review-list">{subs.map((s) => <SubmissionCard key={s.id} s={s} run={run} onDone={load} />)}</div>}
       <h2 className="staff-h2">Requests to manage a listing</h2>
-      {!claims ? <p role="status">Loading…</p> : claims.length === 0 ? <p className="account-empty">Nothing {status === "pending" ? "waiting" : "here"}.</p> : (
+      {!claims ? <Loading what="requests" error={failed} onRetry={load} /> : claims.length === 0 ? <p className="account-empty">Nothing {status === "pending" ? "waiting" : "here"}.</p> : (
         <div className="review-list">
           {claims.map((c) => (
             <article key={c.id} className="review-card">
@@ -112,8 +132,8 @@ export function ReviewTab({ run, setError }) {
                 <div className="review-actions">
                   <label>Note to the provider<textarea rows={2} maxLength={1000} value={notes[c.id] || ""} onChange={(e) => setNotes((n) => ({ ...n, [c.id]: e.target.value }))} /></label>
                   <div className="form-actions">
-                    <button className="button" onClick={() => decideClaim(c, "rejected")}>Turn down</button>
-                    <button className="button button-dark" onClick={() => decideClaim(c, "approved")} disabled={c.alreadyManaged}>Approve</button>
+                    <button className="button" onClick={() => decideClaim(c, "rejected")} disabled={busyClaim === c.id}>Turn down</button>
+                    <button className="button button-dark" onClick={() => decideClaim(c, "approved")} disabled={c.alreadyManaged || busyClaim === c.id}>Approve</button>
                   </div>
                 </div>
               )}
@@ -125,13 +145,21 @@ export function ReviewTab({ run, setError }) {
   );
 }
 
-export function ProvidersTab({ run, setError }) {
+export function ProvidersTab({ run }) {
   const [status, setStatus] = useState("");
   const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState("");
   const [notes, setNotes] = useState({});
-  const load = () => api.admin.providers(status).then((r) => setRows(r.providers)).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
-  const update = (p, body, message) => run(() => api.admin.updateProvider(p.id, { note: notes[p.id] ?? p.reviewNote, ...body }), message).then((ok) => ok && load());
+  const [busy, setBusy] = useState(null);
+  const load = () => { setFailed(""); return api.admin.providers(status).then((r) => setRows(r.providers)).catch((e) => setFailed(e.message)); };
+  useEffect(() => { setRows(null); load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const update = async (p, body, message) => {
+    if (busy) return;
+    setBusy(p.id);
+    await run(() => api.admin.updateProvider(p.id, { note: notes[p.id] ?? p.reviewNote, ...body }), message);
+    setBusy(null);
+    load();
+  };
   return (
     <>
       <div className="staff-toolbar">
@@ -141,7 +169,7 @@ export function ProvidersTab({ run, setError }) {
           </select>
         </div>
       </div>
-      {!rows ? <p role="status">Loading providers…</p> : rows.length === 0 ? <p className="account-empty">No providers yet. Owners and managers apply from the “For owners &amp; managers” page.</p> : (
+      {!rows ? <Loading what="providers" error={failed} onRetry={load} /> : rows.length === 0 ? <p className="account-empty">No providers yet. Owners and managers apply from the “For owners &amp; managers” page.</p> : (
         <div className="review-list">
           {rows.map((p) => (
             <article key={p.id} className="review-card">
@@ -153,7 +181,7 @@ export function ProvidersTab({ run, setError }) {
                 </div>
               </header>
               <dl className="provider-facts">
-                <dt>People</dt><dd>{p.members.map((m) => <span key={m.email}>{m.name} <a href={`mailto:${m.email}`}>{m.email}</a></span>)}</dd>
+                <dt>People</dt><dd>{p.members.map((m) => <span key={m.email}>{m.name} <a href={`mailto:${m.email}`}>{m.email}</a>{m.emailProven === false && <> <span className="flag" title="Nobody has opened a confirmation link sent to this address, so it isn’t proof of who they are.">address not proven</span></>}</span>)}</dd>
                 <dt>Their role</dt><dd>{p.applicantRole || "Not given"}</dd>
                 <dt>Properties they manage</dt><dd className="pre">{p.propertiesManaged || "Not given"}</dd>
                 <dt>Website</dt><dd>{p.website ? <a href={p.website} target="_blank" rel="noopener noreferrer">{p.website} <ExternalLink size={11} /></a> : "Not given"}</dd>
@@ -161,7 +189,7 @@ export function ProvidersTab({ run, setError }) {
               </dl>
               <div className="review-actions">
                 <label>Note to the provider<textarea rows={2} maxLength={1000} value={notes[p.id] ?? p.reviewNote} onChange={(e) => setNotes((n) => ({ ...n, [p.id]: e.target.value }))} /></label>
-                <div className="form-actions">
+                <fieldset className="form-actions plain-fieldset" disabled={busy === p.id}>
                   {p.status === "pending" && <>
                     <button className="button" onClick={() => update(p, { status: "rejected" }, "Application turned down; they've been told.")}>Turn down</button>
                     <button className="button button-dark" onClick={() => update(p, { status: "approved" }, "Provider approved; they've been told.")}>Approve</button>
@@ -171,7 +199,7 @@ export function ProvidersTab({ run, setError }) {
                     <button className="button danger-button" onClick={() => window.confirm(`Suspend ${p.name}? They won't be able to change their listings; the listings stay up.`) && update(p, { status: "suspended" }, "Provider suspended.")}>Suspend</button>
                   </>}
                   {["suspended", "rejected"].includes(p.status) && <button className="button" onClick={() => update(p, { status: "approved" }, "Provider approved.")}>Approve</button>}
-                </div>
+                </fieldset>
               </div>
             </article>
           ))}

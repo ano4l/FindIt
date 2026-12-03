@@ -35,7 +35,7 @@ const withoutStaffFields = (body) => Object.fromEntries(Object.entries(body || {
 
 export default function providerRoutes(app, ctx) {
   const { db, needUser, needStaff, needCron, limit, audit, store, listingChanged, emailOn, origin, prod } = ctx;
-  const { uniqueId, insertRow, updateRow, changedOnly, fieldNames, savePhoto } = store;
+  const { uniqueId, insertRow, updateRow, changedOnly, fieldNames, savePhoto, isUploaded } = store;
   const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw notFound("Not found."); return n; };
 
   // Email is a courtesy: the portal and the staff console always show the same information.
@@ -43,7 +43,7 @@ export default function providerRoutes(app, ctx) {
     if (!emailOn()) return;
     try { await sendMail(db, message); } catch (e) { console.error("[mail]", e.message); }
   };
-  const membersOf = (providerId) => db.all(`select u.email, u.name from provider_members m join users u on u.id = m.user_id
+  const membersOf = (providerId) => db.all(`select u.email, u.name, u.email_proven from provider_members m join users u on u.id = m.user_id
     where m.provider_id = ? and u.status = 'active'`, providerId);
   const notifyMembers = async (providerId, make) => { for (const u of await membersOf(providerId)) await notify({ to: u.email, ...make(u) }); };
 
@@ -92,8 +92,9 @@ export default function providerRoutes(app, ctx) {
 
   /* ---------------------------------------------------------- Applying */
   app.post("/api/providers/apply", limit({ name: "provider-apply", windowMs: 60 * 60000, max: 10 }), needUser, async (req, res) => {
-    const existing = await providerFor(req.user.id);
-    if (existing && ["pending", "approved"].includes(existing.status)) throw new HttpError(409, "This account already has a provider account or an application waiting for review.", "provider_exists");
+    const linked = (await db.all("select p.status from providers p join provider_members m on m.provider_id = p.id where m.user_id = ?", req.user.id)).map((r) => r.status);
+    if (linked.includes("suspended")) throw new HttpError(403, "This account's provider access is suspended. Contact us if you think this is a mistake.", "provider_suspended");
+    if (linked.includes("pending") || linked.includes("approved")) throw new HttpError(409, "This account already has a provider account or an application waiting for review.", "provider_exists");
     const b = req.body || {};
     const name = clean(b.name, 120), kind = clean(b.kind, 30), website = clean(b.website, 300), phone = clean(b.phone, 40);
     const role = clean(b.role, 80), managed = clean(b.propertiesManaged, 1000);
@@ -147,6 +148,11 @@ export default function providerRoutes(app, ctx) {
     });
   });
 
+  // Photos must be uploaded to FindIt (or already on the listing): a link to another site could show
+  // something different after staff have reviewed it.
+  const needOwnPhotos = (photosJson, already = []) => {
+    if (j(photosJson).some((url) => !isUploaded(url) && !already.includes(url))) throw bad("Upload photos here rather than linking to them on another site.", "photo_links");
+  };
   const needPhotoRights = (data, body) => {
     if ("photos" in data && j(data.photos).length && body.photoRights !== true) throw bad("Confirm that you have the right to publish these photos.");
   };
@@ -156,6 +162,7 @@ export default function providerRoutes(app, ctx) {
     const p = await needProvider(req);
     const data = parseProperty(withoutStaffFields(req.body));
     needPhotoRights(data, req.body);
+    if (data.photos) needOwnPhotos(data.photos);
     data.source = `Provider: ${p.name}`.slice(0, 120);
     if (data.availability && data.availability !== "unknown") data.availability_checked_at = NOW;
     if (p.trusted) {
@@ -172,50 +179,75 @@ export default function providerRoutes(app, ctx) {
     res.status(201).json({ published: false, submission: await submissionOut(s) });
   });
 
-  // An edit to one of the provider's listings. Availability and prices go live now; the rest (or nothing,
-  // for a trusted provider) waits for review, merged with anything already waiting.
+  // An edit to one of the provider's listings. Availability and prices go live now; everything else (or
+  // nothing, for a trusted provider) waits for review. The request says what the provider wants each
+  // field it includes to be, so afterwards the waiting change holds exactly the fields that still differ
+  // from the live listing and need review:
+  //   - a field sent back at its live value is taken out of the waiting change (they changed their mind);
+  //   - a field that has just gone live is taken out too, so an older proposal can't overwrite it later.
   app.put("/api/provider/listings/:id", needUser, async (req, res) => {
     const p = await needProvider(req);
     const existing = await ownListing(p, req.params.id);
-    const changed = changedOnly(existing, parseProperty(withoutStaffFields(req.body), { partial: true }));
+    const sent = parseProperty(withoutStaffFields(req.body), { partial: true });
+    const changed = changedOnly(existing, sent);
     needPhotoRights(changed, req.body);
+    if ("photos" in changed) needOwnPhotos(changed.photos, j(existing.photos));
+    const waiting = await db.get("select * from listing_submissions where property_id = ? and provider_id = ? and status = 'pending' and kind = 'edit'", existing.id, p.id);
     const now = {}, later = {};
     for (const [c, v] of Object.entries(changed)) {
       const immediate = p.trusted || ["availability", "availability_note"].includes(c) || (c === "floor_plans" && pricesOnly(existing.floor_plans, v));
       (immediate ? now : later)[c] = v;
     }
     if ("availability" in now || "availability_note" in now || req.body.confirmAvailability) now.availability_checked_at = NOW;
+    let live = existing;
     if (Object.keys(now).length) {
-      await updateRow("properties", existing.id, now, req.user.id);
-      await listingChanged(existing, await db.get("select * from properties where id = ?", existing.id));
       const fields = Object.keys(now).filter((c) => c !== "availability_checked_at");
+      if (fields.length) await updateRow("properties", existing.id, now, req.user.id);
+      // Only confirming that nothing changed records the check without counting as a change to the listing.
+      else await db.run("update properties set availability_checked_at = now(), updated_by = ? where id = ?", req.user.id, existing.id);
+      live = await db.get("select * from properties where id = ?", existing.id);
+      await listingChanged(existing, live);
       await audit(req, fields.length ? "edited" : "availability", "property", existing.id, `${fields.length ? fieldNames(fields) : "Confirmed unchanged"} (by provider ${p.name})`);
     }
+
+    const before = waiting ? j(waiting.data, {}) : {};
+    const next = { ...before };
+    for (const c of Object.keys(sent)) if (!(c in later)) delete next[c];
+    Object.assign(next, later);
     let submission = null;
-    if (Object.keys(later).length) {
-      const waiting = await db.get("select * from listing_submissions where property_id = ? and provider_id = ? and status = 'pending' and kind = 'edit'", existing.id, p.id);
-      if (waiting) {
-        submission = await db.get("update listing_submissions set data = ?, base_updated_at = ?::timestamptz, submitted_by = ?, updated_at = now() where id = ? returning *",
-          JSON.stringify({ ...j(waiting.data, {}), ...later }), existing.updated_at, req.user.id, waiting.id);
-      } else {
-        submission = await db.get(`insert into listing_submissions (provider_id, property_id, kind, data, base_updated_at, submitted_by)
-          values (?, ?, 'edit', ?, ?::timestamptz, ?) returning *`, p.id, existing.id, JSON.stringify(later), existing.updated_at, req.user.id);
-      }
-      await audit(req, "submitted", "provider", p.id, `Changes to ${existing.name}: ${fieldNames(Object.keys(later))}`);
+    if (!Object.keys(next).length) {
+      // Nothing is left to review: the waiting change is closed rather than left for staff to approve.
+      if (waiting) await db.run("update listing_submissions set status = 'withdrawn', review_note = 'No longer needed: every field is back to the live value or already live.', updated_at = now() where id = ? and status = 'pending'", waiting.id);
+    } else if (!waiting) {
+      // "Changed since" is measured from the listing as it is after this request's own live changes.
+      submission = await db.get(`insert into listing_submissions (provider_id, property_id, kind, data, base_updated_at, submitted_by)
+        values (?, ?, 'edit', ?, ?::timestamptz, ?) returning *`, p.id, existing.id, JSON.stringify(next), live.updated_at, req.user.id);
+    } else {
+      // The version staff are shown only moves when what is proposed really changes. The base only moves
+      // forward for the provider's own live changes, and never once someone else has changed the listing.
+      const sameData = JSON.stringify(next) === JSON.stringify(before);
+      const untouched = !waiting.base_updated_at || existing.updated_at <= waiting.base_updated_at;
+      const base = untouched ? live.updated_at : waiting.base_updated_at;
+      submission = sameData
+        ? await db.get("update listing_submissions set base_updated_at = ?::timestamptz where id = ? returning *", base, waiting.id)
+        : await db.get("update listing_submissions set data = ?, base_updated_at = ?::timestamptz, submitted_by = ?, updated_at = now() where id = ? and status = 'pending' returning *",
+          JSON.stringify(next), base, req.user.id, waiting.id);
     }
+    if (Object.keys(later).length) await audit(req, "submitted", "provider", p.id, `Changes to ${existing.name}: ${fieldNames(Object.keys(later))}`);
     res.json({
       applied: Object.keys(now).filter((c) => COLUMN_KEYS[c]).map((c) => COLUMN_KEYS[c]),
-      pending: Object.keys(later).map((c) => COLUMN_KEYS[c]),
+      pending: Object.keys(next).filter((c) => COLUMN_KEYS[c]).map((c) => COLUMN_KEYS[c]),
       submission: submission ? await submissionOut(submission) : null,
-      property: propertyOut(await db.get("select * from properties where id = ?", existing.id)),
+      property: propertyOut(live),
     });
   });
 
-  // "Still accurate": records today as the last availability check without changing anything else.
+  // "Still accurate": records today as the last availability check. Nothing about the listing changes,
+  // so its "last updated" time (and any waiting review) is left alone.
   app.post("/api/provider/listings/:id/confirm", needUser, async (req, res) => {
     const p = await needProvider(req);
     const row = await ownListing(p, req.params.id);
-    await db.run("update properties set availability_checked_at = now(), updated_at = now(), updated_by = ? where id = ?", req.user.id, row.id);
+    await db.run("update properties set availability_checked_at = now(), updated_by = ? where id = ?", req.user.id, row.id);
     await audit(req, "availability", "property", row.id, `Confirmed unchanged (by provider ${p.name})`);
     res.json({ property: propertyOut(await db.get("select * from properties where id = ?", row.id)) });
   });
@@ -246,7 +278,7 @@ export default function providerRoutes(app, ctx) {
   });
   app.post("/api/provider/claims", needUser, async (req, res) => {
     const p = await needProvider(req);
-    const row = await db.get("select id, name, provider_id from properties where id = ? and status != 'removed'", clean(req.body.propertyId, 120));
+    const row = await db.get("select id, name, provider_id from properties where id = ? and status = 'published'", clean(req.body.propertyId, 120));
     if (!row) throw notFound("That listing isn't available.");
     if (row.provider_id) throw new HttpError(409, row.provider_id === p.id ? "You already manage this listing." : "Another provider already manages this listing. Contact us if that's wrong.", "already_managed");
     if (await db.get("select 1 as found from listing_claims where provider_id = ? and property_id = ? and status = 'pending'", p.id, row.id)) throw new HttpError(409, "You've already asked to manage this listing.", "claim_exists");
@@ -262,8 +294,8 @@ export default function providerRoutes(app, ctx) {
         (select count(*)::int from properties pr where pr.provider_id = p.id and pr.status != 'removed') as listings,
         (select count(*)::int from listing_submissions s where s.provider_id = p.id and s.status = 'pending') as waiting
       from providers p ${status ? "where p.status = ?" : ""} order by case p.status when 'pending' then 0 else 1 end, p.created_at desc limit 300`, ...(status ? [status] : []));
-    const members = await db.all("select m.provider_id, u.email, u.name from provider_members m join users u on u.id = m.user_id");
-    res.json({ providers: rows.map((p) => ({ ...providerOut(p), listings: p.listings, waiting: p.waiting, members: members.filter((m) => m.provider_id === p.id).map((m) => ({ email: m.email, name: m.name })) })) });
+    const members = await db.all("select m.provider_id, u.email, u.name, u.email_proven from provider_members m join users u on u.id = m.user_id");
+    res.json({ providers: rows.map((p) => ({ ...providerOut(p), listings: p.listings, waiting: p.waiting, members: members.filter((m) => m.provider_id === p.id).map((m) => ({ email: m.email, name: m.name, emailProven: !!m.email_proven })) })) });
   });
 
   // Approve or reject an application, or later suspend, reinstate or (un)trust a provider.
@@ -294,23 +326,39 @@ export default function providerRoutes(app, ctx) {
   });
 
   // Approving applies the change through the same checks, history and alert events as a staff edit.
+  // The reviewer sends back the version they were shown (`version`, the submission's updatedAt). The
+  // decision is recorded first, and only if the submission is still waiting and still that version, so:
+  //   - a change the provider saved after the reviewer opened it can't be approved unseen;
+  //   - two reviewers (or a double click) can't apply the same submission twice.
   app.post("/api/admin/submissions/:id", needStaff, async (req, res) => {
-    const s = await db.get("select s.*, p.name as provider_name from listing_submissions s join providers p on p.id = s.provider_id where s.id = ?", idParam(req.params.id));
-    if (!s || s.status !== "pending") throw notFound("There's no waiting change with that number.");
+    const id = idParam(req.params.id);
     const decision = req.body.decision;
     if (!["approved", "rejected"].includes(decision)) throw bad("Approve or reject the change.");
     const note = clean(req.body.note, 1000);
     if (decision === "rejected" && !note) throw bad("Add a note so the provider knows what to fix.");
-    const data = j(s.data, {});
+    const version = clean(req.body.version, 40);
+    if (!version || Number.isNaN(Date.parse(version))) throw bad("Reload the review list and try again.", "version_needed");
+    const s = await db.get(`update listing_submissions set status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now()
+      where id = ? and status = 'pending' and date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', ?::timestamptz) returning *`,
+      decision, note, req.user.id, id, version);
+    if (!s) {
+      const current = await db.get("select status from listing_submissions where id = ?", id);
+      if (current?.status !== "pending") throw notFound("There's no waiting change with that number. Someone may have already decided it.");
+      throw new HttpError(409, "The provider changed this after you opened it. The list has the new version: check it before deciding.", "submission_changed");
+    }
+    const provider = await db.get("select name from providers where id = ?", s.provider_id);
+    // Only the columns a listing form can set are ever applied, whatever the stored row holds.
+    const data = Object.fromEntries(Object.entries(j(s.data, {})).filter(([c]) => COLUMN_KEYS[c] || c === "source"));
     let propertyId = s.property_id;
-    if (decision === "approved") {
-      if (s.kind === "new") {
+    try {
+      if (decision === "approved" && s.kind === "new") {
         propertyId = await uniqueId("properties", data.name || "listing", "listing");
         if (data.availability && data.availability !== "unknown") data.availability_checked_at = NOW;
         await insertRow("properties", propertyId, { ...data, provider_id: s.provider_id }, req.body.publish === false ? "hidden" : "published", req.user.id);
+        await db.run("update listing_submissions set property_id = ? where id = ?", propertyId, s.id);
         await listingChanged(null, await db.get("select * from properties where id = ?", propertyId));
-        await audit(req, "created", "property", propertyId, `${data.name} (from provider ${s.provider_name})`);
-      } else {
+        await audit(req, "created", "property", propertyId, `${data.name} (from provider ${provider.name})`);
+      } else if (decision === "approved") {
         const existing = await db.get("select * from properties where id = ? and status != 'removed'", s.property_id);
         if (!existing) throw notFound("That listing has been removed, so the change can't be applied. Reject it instead.");
         const changes = changedOnly(existing, data);
@@ -319,12 +367,14 @@ export default function providerRoutes(app, ctx) {
           await updateRow("properties", existing.id, changes, req.user.id);
           await listingChanged(existing, await db.get("select * from properties where id = ?", existing.id));
         }
-        await audit(req, "edited", "property", existing.id, `${fieldNames(Object.keys(data))} (approved from provider ${s.provider_name})`);
+        await audit(req, "edited", "property", existing.id, `${fieldNames(Object.keys(data))} (approved from provider ${provider.name})`);
       }
+    } catch (e) {
+      // The change couldn't be applied, so the submission goes back to waiting.
+      await db.run("update listing_submissions set status = 'pending', review_note = '', reviewed_by = null, reviewed_at = null where id = ?", s.id);
+      throw e;
     }
-    await db.run("update listing_submissions set status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now(), updated_at = now(), property_id = ? where id = ?",
-      decision, note, req.user.id, propertyId, s.id);
-    await audit(req, decision, "submission", s.id, `${s.provider_name}: ${data.name || s.property_id}${note ? ` — ${note}` : ""}`);
+    await audit(req, decision, "submission", s.id, `${provider.name}: ${data.name || s.property_id}${note ? ` — ${note}` : ""}`);
     await notifyMembers(s.provider_id, (u) => emails.submissionDecision({ name: u.name, listingName: data.name || s.property_id, approved: decision === "approved", note, isNew: s.kind === "new", siteUrl: origin(req) }));
     res.json({ ok: true, propertyId });
   });
@@ -337,20 +387,25 @@ export default function providerRoutes(app, ctx) {
     res.json({ claims: rows.map((c) => ({ id: c.id, providerId: c.provider_id, providerName: c.provider_name, propertyId: c.property_id, propertyName: c.property_name,
       message: c.message, status: c.status, reviewNote: c.review_note, createdAt: c.created_at, alreadyManaged: !!c.current_provider })) });
   });
+  // A request to manage a listing is decided once: the decision is recorded first, then the listing is handed over.
   app.post("/api/admin/claims/:id", needStaff, async (req, res) => {
-    const c = await db.get("select c.*, pr.name as property_name, p.name as provider_name from listing_claims c join properties pr on pr.id = c.property_id join providers p on p.id = c.provider_id where c.id = ?", idParam(req.params.id));
-    if (!c || c.status !== "pending") throw notFound("There's no waiting request with that number.");
     const decision = req.body.decision;
     if (!["approved", "rejected"].includes(decision)) throw bad("Approve or reject the request.");
     const note = clean(req.body.note, 1000);
+    const c = await db.get("update listing_claims set status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now() where id = ? and status = 'pending' returning *",
+      decision, note, req.user.id, idParam(req.params.id));
+    if (!c) throw notFound("There's no waiting request with that number. Someone may have already decided it.");
+    const names = await db.get("select pr.name as property_name, p.name as provider_name from properties pr, providers p where pr.id = ? and p.id = ?", c.property_id, c.provider_id);
     if (decision === "approved") {
-      const r = await db.run("update properties set provider_id = ?, updated_at = now(), updated_by = ? where id = ? and provider_id is null", c.provider_id, req.user.id, c.property_id);
-      if (!r.changes) throw new HttpError(409, "Another provider already manages this listing.", "already_managed");
-      await audit(req, "edited", "property", c.property_id, `Now managed by provider ${c.provider_name}`);
+      const r = await db.run("update properties set provider_id = ?, updated_by = ? where id = ? and provider_id is null and status != 'removed'", c.provider_id, req.user.id, c.property_id);
+      if (!r.changes) {
+        await db.run("update listing_claims set status = 'pending', review_note = '', reviewed_by = null, reviewed_at = null where id = ?", c.id);
+        throw new HttpError(409, "Another provider already manages this listing, or it has been removed.", "already_managed");
+      }
+      await audit(req, "edited", "property", c.property_id, `Now managed by provider ${names.provider_name}`);
     }
-    await db.run("update listing_claims set status = ?, review_note = ?, reviewed_by = ?, reviewed_at = now() where id = ?", decision, note, req.user.id, c.id);
-    await audit(req, decision, "claim", c.id, `${c.provider_name}: ${c.property_name}`);
-    await notifyMembers(c.provider_id, (u) => emails.claimDecision({ name: u.name, listingName: c.property_name, approved: decision === "approved", note, siteUrl: origin(req) }));
+    await audit(req, decision, "claim", c.id, `${names.provider_name}: ${names.property_name}`);
+    await notifyMembers(c.provider_id, (u) => emails.claimDecision({ name: u.name, listingName: names.property_name, approved: decision === "approved", note, siteUrl: origin(req) }));
     res.json({ ok: true });
   });
 

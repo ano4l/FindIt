@@ -1,9 +1,9 @@
 // Sign-up, confirmation, sign-in/out, password reset and change, and "who am I".
-import { hashPassword, verifyPassword, newToken, hashToken } from "../security.js";
+import { hashPassword, verifyPassword, newToken, hashToken, countHit } from "../security.js";
 import { HttpError, bad, clean, emailOk, passwordProblem, safePath, DAY, iso } from "../http.js";
 import { emails } from "../emails.js";
 
-export const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+export const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, emailProven: !!u.email_proven });
 
 export default function authRoutes(app, ctx) {
   const { db, emailOn, mail, origin, cookies, setCookie, COOKIE, needUser, limit, entitlements, billingOn, anthropic } = ctx;
@@ -34,8 +34,11 @@ export default function authRoutes(app, ctx) {
   // Marks an account's email as confirmed. While the site has no admin, the account being confirmed
   // becomes the admin; everyone after that stays a member. The lock makes confirmations that arrive
   // together take turns, so only one can be first. Returns true when this account became admin.
-  const confirmEmail = (userId) => db.transaction(async (tx) => {
+  // `proven` is true when the person got here through a link sent to the address (confirm or reset),
+  // which is the only thing that proves they own it.
+  const confirmEmail = (userId, proven = false) => db.transaction(async (tx) => {
     await tx.get(ADMIN_LOCK);
+    if (proven) await tx.run("update users set email_proven = true where id = ?", userId);
     const u = await tx.get("select email, email_verified from users where id = ?", userId);
     if (!u || u.email_verified) return false;
     const first = await noAdminYet(tx);
@@ -90,7 +93,7 @@ export default function authRoutes(app, ctx) {
   app.post("/api/auth/verify", authLimit, async (req, res) => {
     const row = await db.get("select * from tokens where token_hash = ? and kind = 'verify' and expires_at > now()", hashToken(req.body.token));
     if (!row) throw bad("This confirmation link is invalid or has expired. Enter your email to get a new one.", "bad_token");
-    const firstAdmin = await confirmEmail(row.user_id);
+    const firstAdmin = await confirmEmail(row.user_id, true);
     await db.run("delete from tokens where user_id = ? and kind = 'verify'", row.user_id);
     res.json({ ok: true, firstAdmin });
   });
@@ -98,12 +101,17 @@ export default function authRoutes(app, ctx) {
   app.post("/api/auth/resend", authLimit, async (req, res) => {
     if (!emailOn()) return res.json({ ok: true, message: "Email confirmation is switched off at the moment, so you can sign in straight away." });
     const u = await db.get("select * from users where email = ?", clean(req.body.email, 320).toLowerCase());
-    if (u && !u.email_verified) await sendVerify(req, u);
+    // The page to continue to afterwards (for example, paying for the plan they picked) is kept.
+    if (u && !u.email_verified) await sendVerify(req, u, safePath(req.body.next));
     res.json({ ok: true, message: "If that account needs confirming, a new link is on its way." });
   });
 
   app.post("/api/auth/login", authLimit, async (req, res) => {
-    const u = await db.get("select * from users where email = ?", clean(req.body.email, 320).toLowerCase());
+    const email = clean(req.body.email, 320).toLowerCase();
+    if ((await countHit(db, `login:${email}`, 15 * 60)) > 30) {
+      throw new HttpError(429, "Too many attempts for this account. Please wait a few minutes and try again.", "too_many_attempts");
+    }
+    const u = await db.get("select * from users where email = ?", email);
     const ok = u ? verifyPassword(String(req.body.password ?? ""), u.password_hash) : (verifyPassword("x", hashPassword("y")), false);
     if (!ok) throw new HttpError(401, "Email or password is incorrect.", "bad_credentials");
     // Only said once the password is right, so it can't be used to find out which addresses have accounts.
@@ -125,19 +133,27 @@ export default function authRoutes(app, ctx) {
 
   // Who is signed in, plus their plan (for upgrade prompts and the payment-failed banner) and whether
   // online payment is switched on.
-  app.get("/api/auth/me", async (req, res) => res.json({
-    user: req.user ? userOut(req.user) : null,
-    membership: req.user ? await entitlements.summary(req.user) : null,
-    // The provider this account acts for, if any, so the site can link to the provider portal.
-    provider: req.user ? (await db.get(`select p.id, p.name, p.status from providers p join provider_members m on m.provider_id = p.id
-      where m.user_id = ? order by case p.status when 'approved' then 0 when 'pending' then 1 else 2 end limit 1`, req.user.id)) || null : null,
-    emailOn: emailOn(), billingOn: billingOn(), assistantOn: !!(await anthropic()),
-  }));
+  app.get("/api/auth/me", async (req, res) => {
+    // Every page load asks this, so the lookups run side by side instead of one after another.
+    const [membership, provider, claude] = await Promise.all([
+      req.user ? entitlements.summary(req.user) : null,
+      // The provider this account acts for, if any, so the site can link to the provider portal.
+      req.user ? db.get(`select p.id, p.name, p.status from providers p join provider_members m on m.provider_id = p.id
+      where m.user_id = ? order by case p.status when 'approved' then 0 when 'pending' then 1 else 2 end limit 1`, req.user.id) : null,
+      anthropic(),
+    ]);
+    res.json({
+      user: req.user ? userOut(req.user) : null, membership, provider: provider || null,
+      emailOn: emailOn(), billingOn: billingOn(), assistantOn: !!claude,
+    });
+  });
 
   app.post("/api/auth/forgot", authLimit, async (req, res) => {
     if (!emailOn()) throw new HttpError(503, "Password reset by email isn't switched on yet. Send us a message through the contact page and we'll help you get back in.", "email_off");
-    const u = await db.get("select * from users where email = ?", clean(req.body.email, 320).toLowerCase());
-    if (u) await mail({
+    const email = clean(req.body.email, 320).toLowerCase();
+    const u = await db.get("select * from users where email = ?", email);
+    // At most five reset emails an hour to one address; past that the answer is the same but nothing is sent.
+    if (u && (await countHit(db, `forgot:${email}`, 60 * 60)) <= 5) await mail({
       to: u.email,
       ...emails.reset({ name: u.name, link: `${origin(req)}/reset-password?token=${await issueToken(u.id, "reset", 60 * 60000)}` }),
     });
@@ -149,10 +165,17 @@ export default function authRoutes(app, ctx) {
     const row = await db.get("select * from tokens where token_hash = ? and kind = 'reset' and expires_at > now()", hashToken(req.body.token));
     if (!row) throw bad("This reset link is invalid or has expired. Request a new one.", "bad_token");
     await db.run("update users set password_hash = ? where id = ?", hashPassword(req.body.password), row.user_id);
-    await confirmEmail(row.user_id); // a reset link proves the address too
+    await confirmEmail(row.user_id, true); // a reset link proves the address too
     await db.run("delete from tokens where user_id = ?", row.user_id);
     await db.run("delete from sessions where user_id = ?", row.user_id); // sign out everywhere
     res.json({ ok: true });
+  });
+
+  app.post("/api/account/confirm-email", limit({ name: "confirm-email", windowMs: 60 * 60000, max: 5 }), needUser, async (req, res) => {
+    if (!emailOn()) throw new HttpError(503, "Email isn't switched on yet, so there's no link to send.", "email_off");
+    if (req.user.email_proven) return res.json({ ok: true, message: "Your email address is already confirmed." });
+    await sendVerify(req, req.user);
+    res.json({ ok: true, message: `We've sent a confirmation link to ${req.user.email}.` });
   });
 
   app.post("/api/auth/password", authLimit, needUser, async (req, res) => {

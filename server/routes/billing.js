@@ -2,7 +2,7 @@
 // webhook Stripe calls when anything changes. Team and Enterprise plans are arranged with staff instead.
 import express from "express";
 import { PLANS } from "../../shared/plans.js";
-import { PAID_STATUSES } from "../entitlements.js";
+import { PAID_SQL } from "../entitlements.js";
 import { stripeCall } from "../billing.js";
 import { HttpError, bad, clean, notFound } from "../http.js";
 
@@ -38,11 +38,14 @@ export default function billingRoutes(app, ctx) {
     const code = clean(req.body.plan, 40);
     const plan = PLANS[code];
     if (!plan || plan.sale !== "online") throw bad("Choose Starter, Professional or Power User. Team and Enterprise plans are arranged with our team.", "plan_not_for_sale");
-    const current = await db.get(`select plan from subscriptions where user_id = ? and status in (${PAID_STATUSES.map(() => "?").join(",")}) limit 1`, req.user.id, ...PAID_STATUSES);
+    const current = await db.get(`select plan from subscriptions where user_id = ? and ${PAID_SQL} limit 1`, req.user.id);
     if (current) throw new HttpError(409, "You already have a paid membership. Use “Manage billing” to change your plan.", "already_subscribed");
 
     const customer = await billing.customerFor(client, req.user);
     const price = await billing.priceFor(client, plan.lookupKey);
+    // A checkout started earlier and left open (another tab, or the Back button) is closed first, so the
+    // member can't end up paying for two memberships.
+    await billing.closeOpenCheckouts(client, customer);
     const site = origin(req);
     const tax = process.env.STRIPE_AUTOMATIC_TAX === "true";
     const meta = { findit_user_id: String(req.user.id), plan: code };
@@ -78,7 +81,7 @@ export default function billingRoutes(app, ctx) {
     const session = await stripeCall(() => client.checkout.sessions.retrieve(id));
     if (session.client_reference_id !== String(req.user.id)) throw notFound("We couldn't find that checkout.");
     if (session.status === "complete" && session.subscription) {
-      await stripeCall(() => billing.syncSubscription(client, typeof session.subscription === "string" ? session.subscription : session.subscription.id, { userId: req.user.id, origin: origin(req) }));
+      await stripeCall(() => billing.syncSubscription(client, typeof session.subscription === "string" ? session.subscription : session.subscription.id, { origin: origin(req) }));
     }
     const user = await db.get("select * from users where id = ?", req.user.id);
     res.json({ status: session.status, membership: await entitlements.summary(user) });

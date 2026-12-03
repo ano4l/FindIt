@@ -147,11 +147,15 @@ export function ListingFields({ form, setForm, staff = false, editing = false, l
           <label className="button upload-button"><Upload size={14} /> {uploading ? "Uploading…" : "Upload photos"}
             <input type="file" accept="image/*" multiple disabled={uploading} onChange={(e) => { upload([...e.target.files]); e.target.value = ""; }} />
           </label>
-          <span className="muted small">or add a link:</span>
-          {/* Enter adds the link instead of submitting (and closing) the whole listing form. */}
-          <input type="url" placeholder="https://…" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} aria-label="Photo link"
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPhotoLink(); } }} />
-          <button type="button" className="button" disabled={!photoUrl.trim().startsWith("https://")} onClick={addPhotoLink}>Add link</button>
+          {/* Staff can also link to a photo that is already online. Providers upload theirs, so the picture
+              staff reviewed can't be swapped for another one afterwards. */}
+          {staff && <>
+            <span className="muted small">or add a link:</span>
+            {/* Enter adds the link instead of submitting (and closing) the whole listing form. */}
+            <input type="url" placeholder="https://…" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} aria-label="Photo link"
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPhotoLink(); } }} />
+            <button type="button" className="button" disabled={!photoUrl.trim().startsWith("https://")} onClick={addPhotoLink}>Add link</button>
+          </>}
         </div>
         {staff
           ? <p className="muted small">Only use photos you have permission to publish. Photos are resized to 2,000 px and saved as JPEG, which also removes location data from phone photos.</p>

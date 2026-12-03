@@ -12,6 +12,7 @@ const APPLICATION = { name: "Bayou Property Group", kind: "management_company", 
 const plan = (rent, extra = {}) => ({ name: "A1", beds: 1, baths: 1, sqft: 700, rentMin: rent, rentMax: rent + 100, units: 2, ...extra });
 const LISTING = { name: "Bayou Lofts", address: "100 block of Bayou St", neighborhood: "Montrose", zip: "77006", description: "Lofts by the bayou.",
   floorPlans: [plan(1500)], availability: "available", amenities: ["Pool"] };
+const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da6364f8ff3f0300050001ffa2b1b2ba0000000049454e44ae426082", "hex");
 const mailTo = (email, like) => t.db.all("select subject, body from outbox where to_email = ? and subject like ? order by id", email, like);
 
 // A provider that staff have approved, with its signed-in member.
@@ -57,8 +58,11 @@ test("new listings wait for review; approving publishes them with the provider a
   const email = "provider-new@example.com";
   const { m } = await approvedProvider(email, "Heights Homes");
   assert.equal((await mailTo(email, "%is approved")).length, 1);
-  assert.equal((await m("POST", "/api/provider/listings", { ...LISTING, photos: ["https://img.example/a.jpg"] })).status, 400, "photo rights must be confirmed");
-  const sent = await m("POST", "/api/provider/listings", { ...LISTING, name: "Heights Homes Flats", photos: ["https://img.example/a.jpg"], photoRights: true, featured: true, source: "Made up", locatorId: "marcus-lee" });
+  const photo = (await m("POST", "/api/provider/uploads", PNG, { "content-type": "image/png" })).body.url;
+  assert.equal((await m("POST", "/api/provider/listings", { ...LISTING, photos: [photo] })).status, 400, "photo rights must be confirmed");
+  // Photos are uploaded here, not linked from somewhere else (where the picture could be swapped after review).
+  assert.equal((await m("POST", "/api/provider/listings", { ...LISTING, photos: ["https://img.example/a.jpg"], photoRights: true })).body.code, "photo_links");
+  const sent = await m("POST", "/api/provider/listings", { ...LISTING, name: "Heights Homes Flats", photos: [photo], photoRights: true, featured: true, source: "Made up", locatorId: "marcus-lee" });
   assert.equal(sent.status, 201);
   assert.equal(sent.body.published, false);
   assert.equal((await t.client()("GET", "/api/properties?q=heights homes")).body.total, 0, "not public until approved");
@@ -71,9 +75,14 @@ test("new listings wait for review; approving publishes them with the provider a
   assert.equal(sub.proposed.name, "Heights Homes Flats");
   assert.equal(sub.proposed.featured, false, "staff-only fields are ignored");
   assert.equal(sub.proposed.locatorId, "");
-  assert.equal((await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "rejected" })).status, 400, "a rejection needs a note");
-  const ok = await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved" });
-  assert.equal(ok.status, 200);
+  assert.equal((await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "rejected", version: sub.updatedAt })).status, 400, "a rejection needs a note");
+  assert.equal((await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved" })).body.code, "version_needed", "the reviewer says which version they saw");
+  // Two reviewers (or a double click) deciding at the same moment: the listing is created once.
+  const both = await Promise.all([1, 2].map(() => s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved", version: sub.updatedAt })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 404]);
+  const ok = both.find((r) => r.status === 200);
+  assert.equal((await t.db.get("select count(*)::int as n from properties where name = 'Heights Homes Flats'")).n, 1);
+  assert.deepEqual(JSON.parse((await t.db.get("select photos from properties where id = ?", ok.body.propertyId)).photos), [photo]);
   const live = (await t.client()("GET", `/api/properties/${ok.body.propertyId}`)).body.property;
   assert.equal(live.source, "Provider: Heights Homes");
   assert.equal(live.featured, false);
@@ -102,10 +111,12 @@ test("edits: availability and prices go live now, everything else waits; staff s
   const pub = (await t.client()("GET", `/api/properties/${pid}`)).body.property;
   assert.deepEqual([pub.availability, pub.floorPlans[0].rentMin, pub.name], ["coming_soon", 1400, "Midtown Living Tower"]);
   assert.ok(await t.db.get("select 1 as found from listing_events where property_id = ? and kind = 'price_drop'", pid), "a price drop from a provider still alerts");
+  // The provider's own live changes in the same save don't make the waiting change look out of date.
+  assert.equal((await s("GET", "/api/admin/submissions")).body.submissions.find((x) => x.propertyId === pid).changedSince, false);
 
   // A floor-plan layout change isn't a price change, so it waits; a second edit joins the waiting one.
   const again = await m("PUT", `/api/provider/listings/${pid}`, { floorPlans: [plan(1400), plan(2100, { name: "B1", beds: 2 })] });
-  assert.deepEqual(again.body.pending, ["floorPlans"]);
+  assert.deepEqual(again.body.pending.sort(), ["description", "floorPlans", "name"], "everything now waiting, not just this save");
   assert.equal((await t.db.get("select count(*)::int as n from listing_submissions where property_id = ? and status = 'pending'", pid)).n, 1);
   const detail = (await m("GET", `/api/provider/listings/${pid}`)).body;
   assert.deepEqual(detail.pending.fields.sort(), ["description", "floorPlans", "name"]);
@@ -117,7 +128,14 @@ test("edits: availability and prices go live now, everything else waits; staff s
   const name = sub.changes.find((c) => c.field === "name");
   assert.deepEqual([name.before, name.after], ["Midtown Living Tower", "Midtown Living Tower II"]);
   assert.equal(sub.changes.find((c) => c.field === "floorPlans").after.length, 2);
-  await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved" });
+  // The provider saves something else while staff have the review open: staff must look again first.
+  await m("PUT", `/api/provider/listings/${pid}`, { description: "Newer description" });
+  const stale = await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved", version: sub.updatedAt });
+  assert.deepEqual([stale.status, stale.body.code], [409, "submission_changed"]);
+  assert.equal((await t.client()("GET", `/api/properties/${pid}`)).body.property.name, "Midtown Living Tower", "nothing was applied");
+  await m("PUT", `/api/provider/listings/${pid}`, { description: "New description" });
+  const seen = (await s("GET", "/api/admin/submissions")).body.submissions.find((x) => x.id === sub.id);
+  assert.equal((await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved", version: seen.updatedAt })).status, 200);
   const after = (await t.client()("GET", `/api/properties/${pid}`)).body.property;
   assert.deepEqual([after.name, after.description, after.floorPlans.length, after.incentives], ["Midtown Living Tower II", "New description", 2, "One month free"]);
   const history = (await s("GET", `/api/admin/properties/${pid}`)).body.history.map((h) => h.detail).join(" | ");
@@ -202,4 +220,52 @@ test("weekly reminder: providers hear about listings that haven't been confirmed
   const mail = await mailTo(email, "%need%availability check");
   assert.equal(mail.length, 1);
   assert.ok(mail[0].body.includes("Sleepy Courts") && mail[0].body.includes("/provider"));
+});
+
+test("a waiting change follows the provider's latest wishes and can't undo newer live values", async () => {
+  const { m, id: providerId } = await approvedProvider("provider-waiting@example.com", "Waiting Game Homes");
+  const s = await t.staff();
+  const pid = (await s("POST", "/api/admin/properties", { ...LISTING, name: "Waiting Game Court", parking: "Street", publish: true })).body.property.id;
+  await t.db.run("update properties set provider_id = ? where id = ?", providerId, pid);
+  const waiting = async () => (await m("GET", `/api/provider/listings/${pid}`)).body.pending;
+
+  // Two fields waiting; one is put back to what the listing already says, so only the other still waits.
+  await m("PUT", `/api/provider/listings/${pid}`, { parking: "Garage", description: "Fresh paint throughout." });
+  assert.deepEqual((await waiting()).fields.sort(), ["description", "parking"]);
+  const back = await m("PUT", `/api/provider/listings/${pid}`, { parking: "Street" });
+  assert.deepEqual(back.body.pending, ["description"]);
+
+  // A new layout waits; then the provider only changes the rent, which goes live at once. The waiting
+  // layout (with the older rent in it) is dropped rather than left to overwrite the new rent on approval.
+  await m("PUT", `/api/provider/listings/${pid}`, { floorPlans: [plan(1500), plan(2200, { name: "B1", beds: 2 })] });
+  assert.deepEqual((await waiting()).fields.sort(), ["description", "floorPlans"]);
+  const cheaper = await m("PUT", `/api/provider/listings/${pid}`, { floorPlans: [plan(1350)] });
+  assert.deepEqual([cheaper.body.applied, cheaper.body.pending], [["floorPlans"], ["description"]]);
+  const sub = (await s("GET", "/api/admin/submissions")).body.submissions.find((x) => x.propertyId === pid);
+  assert.equal(sub.changedSince, false, "the provider's own live change isn't someone else's edit");
+  assert.equal((await s("POST", `/api/admin/submissions/${sub.id}`, { decision: "approved", version: sub.updatedAt })).status, 200);
+  const live = (await t.client()("GET", `/api/properties/${pid}`)).body.property;
+  assert.deepEqual([live.floorPlans.length, live.floorPlans[0].rentMin, live.description], [1, 1350, "Fresh paint throughout."]);
+
+  // Putting the last waiting field back closes the review altogether.
+  const one = await m("PUT", `/api/provider/listings/${pid}`, { parking: "Garage" });
+  const none = await m("PUT", `/api/provider/listings/${pid}`, { parking: "Street" });
+  assert.deepEqual([none.body.pending, none.body.submission], [[], null]);
+  assert.equal((await t.db.get("select status from listing_submissions where id = ?", one.body.submission.id)).status, "withdrawn");
+  assert.equal(await waiting(), null);
+});
+
+test("suspended providers can't start again under a new name, and hidden listings can't be claimed", async () => {
+  const { m, id } = await approvedProvider("provider-again@example.com", "Second Chances LLC");
+  const s = await t.staff();
+  await s("POST", `/api/admin/providers/${id}`, { status: "suspended", note: "Listings didn't check out" });
+  const again = await m("POST", "/api/providers/apply", { ...APPLICATION, name: "Totally Different Homes" });
+  assert.deepEqual([again.status, again.body.code], [403, "provider_suspended"]);
+
+  const other = await approvedProvider("provider-claimer@example.com", "Claim Everything Inc");
+  await t.db.run("update properties set status = 'hidden' where id = 'midtown-commons'");
+  try {
+    assert.equal((await other.m("POST", "/api/provider/claims", { propertyId: "midtown-commons" })).status, 404);
+    assert.equal((await other.m("GET", "/api/provider/claimable?q=midtown commons")).body.listings.some((l) => l.id === "midtown-commons"), false);
+  } finally { await t.db.run("update properties set status = 'published' where id = 'midtown-commons'"); }
 });

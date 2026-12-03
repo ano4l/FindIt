@@ -5,10 +5,12 @@
 // already holds, never from the model's wording, so the prices and availability people see always come
 // from the database. The tools can only read published listings, which limits what text planted in a
 // listing description could do. Conversations live on the server (see migration 010).
+import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { AMENITIES, AVAILABILITY, PETS, bedsLabel } from "../shared/catalog.js";
 import { PLANS, PLAN_CODES, BENEFITS, benefitText } from "../shared/plans.js";
-import { filtersFromQuery, searchProperties, searchQuery } from "./listings.js";
+import { filtersFromQuery, propertyOut, searchQuery } from "./listings.js";
+import { searchListings } from "./search.js";
 
 export const MODEL = process.env.ASSISTANT_MODEL || "claude-opus-5-5";
 // Claude Opus 5.5 always thinks; effort is the dial for how much. Low suits short search answers.
@@ -101,45 +103,54 @@ const card = (p) => ({
 const invalid = (input) => ({ content: JSON.stringify({ INVALID_JSON: JSON.stringify(input) }), isError: true });
 
 // Checks one search input by hand (the API doesn't, with eager input streaming) and turns it into the
-// same query string the Apartments page uses.
+// same query string the Apartments page uses. Anything that isn't a value the search understands is
+// refused (null), so the model is told and can try again, rather than a filter being quietly dropped
+// and every listing coming back as a "match".
+const SORTS = ["recommended", "price-asc", "price-desc", "updated", "size"];
 function searchParams(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const known = ["area", "beds", "baths", "min_rent", "max_rent", "move_in", "availability", "pets", "amenities", "sort"];
   if (Object.keys(input).some((k) => !known.includes(k))) return null;
   const p = new URLSearchParams();
-  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
-  if (input.area !== undefined) { if (typeof input.area !== "string") return null; p.set("q", input.area.slice(0, 100)); }
-  for (const [k, q] of [["beds", "beds"], ["baths", "baths"], ["min_rent", "minRent"], ["max_rent", "maxRent"]]) {
-    if (input[k] === undefined) continue;
-    if (num(input[k]) === undefined) return null;
+  const has = (k) => input[k] !== undefined && input[k] !== null;
+  const whole = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  if (has("area")) { if (typeof input.area !== "string") return null; p.set("q", input.area.slice(0, 100)); }
+  if (has("beds")) { if (!whole(input.beds, 0, 10)) return null; p.set("beds", String(Math.min(input.beds, 3))); }
+  if (has("baths")) { if (typeof input.baths !== "number" || !(input.baths > 0 && input.baths <= 10)) return null; p.set("baths", String(input.baths)); }
+  for (const [k, q] of [["min_rent", "minRent"], ["max_rent", "maxRent"]]) {
+    if (!has(k)) continue;
+    if (!whole(input[k], 0, 100000)) return null;
     p.set(q, String(input[k]));
   }
-  for (const [k, q] of [["move_in", "moveIn"], ["availability", "availability"], ["pets", "pets"], ["sort", "sort"]]) {
-    if (input[k] === undefined) continue;
-    if (typeof input[k] !== "string") return null;
+  if (has("move_in")) {
+    if (typeof input.move_in !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.move_in) || Number.isNaN(Date.parse(input.move_in))) return null;
+    p.set("moveIn", input.move_in);
+  }
+  for (const [k, q, allowed] of [["availability", "availability", ["available", "upcoming"]], ["pets", "pets", ["dogs", "cats"]], ["sort", "sort", SORTS]]) {
+    if (!has(k)) continue;
+    if (!allowed.includes(input[k])) return null;
     p.set(q, input[k]);
   }
-  if (input.amenities !== undefined) {
-    if (!Array.isArray(input.amenities) || input.amenities.some((a) => typeof a !== "string")) return null;
-    p.set("amenities", input.amenities.join(","));
+  if (has("amenities")) {
+    if (!Array.isArray(input.amenities) || input.amenities.some((a) => !AMENITIES.includes(a))) return null;
+    if (input.amenities.length) p.set("amenities", input.amenities.join(","));
   }
   return p.toString();
 }
 
 // The tools, over FindIt's published listings. Returns { content (for the model), cards (for the chat) }.
-export function createTools({ publishedProperties }) {
+export function createTools({ db }) {
   return {
     async run(name, input) {
       if (name === "search_listings") {
         const query = searchParams(input);
         if (query === null) return invalid(input);
         const f = filtersFromQuery(query);
-        const results = searchProperties(await publishedProperties(), f);
-        const top = results.slice(0, MAX_RESULTS);
+        const { total, properties: top } = await searchListings(db, f, { limit: MAX_RESULTS });
         const url = `/apartments${searchQuery(f) ? `?${searchQuery(f)}` : ""}`;
         return {
           content: JSON.stringify({
-            total: results.length, shown: top.length, search_url: url,
+            total, shown: top.length, search_url: url,
             listings: top.map((p) => ({
               id: p.id, name: p.name, neighborhood: p.neighborhood, zip: p.zip,
               rent_from: p.match?.rentFrom ?? p.summary.rent?.[0] ?? null, beds: bedsText(p.summary),
@@ -147,13 +158,14 @@ export function createTools({ publishedProperties }) {
               pets: PETS[p.pets], amenities: p.amenities.slice(0, 6),
             })),
           }),
-          cards: { kind: "search", total: results.length, searchUrl: url, listings: top.map(card) },
+          cards: { kind: "search", total, searchUrl: url, listings: top.map(card) },
         };
       }
       if (name === "get_listing") {
         if (!input || typeof input.id !== "string" || Object.keys(input).some((k) => k !== "id")) return invalid(input);
-        const p = (await publishedProperties()).find((x) => x.id === input.id.slice(0, 120));
-        if (!p) return { content: JSON.stringify({ error: "No published listing has that id." }) };
+        const row = await db.get("select * from properties where id = ? and status = 'published'", input.id.slice(0, 120));
+        if (!row) return { content: JSON.stringify({ error: "No published listing has that id." }) };
+        const p = propertyOut(row);
         return {
           content: JSON.stringify({
             id: p.id, name: p.name, address: p.address, neighborhood: p.neighborhood, zip: p.zip,
@@ -172,28 +184,64 @@ export function createTools({ publishedProperties }) {
 }
 
 /* --------------------------------------------------------------- One turn */
-const addUsage = (sum, u = {}) => {
-  sum.input += u.input_tokens || 0; sum.output += u.output_tokens || 0;
-  sum.cacheRead += u.cache_read_input_tokens || 0; sum.cacheWrite += u.cache_creation_input_tokens || 0;
-};
+// A stored conversation can only be continued while the prompt, the tools and the model are the ones it
+// was started with (the model's earlier thinking is tied to them). When any of them changes, for example
+// after a deploy that changes plan prices in the prompt, older conversations start afresh.
+export const PROMPT_VERSION = createHash("sha256").update(JSON.stringify([MODEL, SYSTEM_PROMPT, TOOL_DEFS])).digest("hex").slice(0, 16);
 
-// Runs one member message: a short tool-use loop, streaming text to `send(event, data)` as it arrives.
-// `history` is the stored API history (returned blocks kept exactly as they came back).
-export async function runAssistantTurn({ client, history, userText, today, tools, send, model = MODEL, effort = EFFORT }) {
+// If a request is declined by the model's safety checks, the API can retry it on another model in the same
+// call ("fallbacks"). Not sent to Haiku models, which have no fallback. ASSISTANT_FALLBACK=off turns it off.
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+let fallbackRejected = false; // set if the API turns the option down, so later requests go without it
+const wantsFallback = (model) => process.env.ASSISTANT_FALLBACK !== "off" && !fallbackRejected && !/haiku/.test(model);
+
+export const newUsage = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 });
+const addUsage = (sum, u = {}) => {
+  // With a fallback, `iterations` lists every attempt; the top-level numbers cover only the last one.
+  const parts = Array.isArray(u.iterations) && u.iterations.length ? u.iterations : [u];
+  for (const p of parts) {
+    sum.input += p.input_tokens || 0; sum.output += p.output_tokens || 0;
+    sum.cacheRead += p.cache_read_input_tokens || 0; sum.cacheWrite += p.cache_creation_input_tokens || 0;
+  }
+  sum.calls++;
+};
+// What the member is told when the model searched but wrote nothing.
+const nothingSaid = (cards) => (cards.length ? "Here's what I found on FindIt." : "I couldn't put an answer together for that. Could you ask it another way?");
+const textOf = (blocks) => blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+// Blocks from before a mid-answer fallback that only the first model could use are left out when the turn
+// is sent back; the fallback marker itself stays exactly where it was.
+const INTERNAL = ["thinking", "redacted_thinking", "tool_use"];
+
+/**
+ * Runs one member message: a short tool-use loop, streaming text to `send(event, data)` as it arrives.
+ * `history` is the stored API history (returned blocks kept exactly as they came back). `usage` is
+ * added to as the model is called, so the caller knows what was spent even if the turn fails. `signal`
+ * stops the turn (the member left, or it ran out of time).
+ */
+export async function runAssistantTurn({ client, history, userText, today, tools, send, model = MODEL, effort = EFFORT, usage = newUsage(), signal }) {
   const user = { role: "user", content: [{ type: "text", text: userText }, { type: "text", text: `(Today's date: ${today}.)` }] };
-  const messages = [...history, user];
-  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let messages = [...history, user];
+  let fallback = wantsFallback(model);
   const cards = [];
-  let text = "";
-  let refused = false;
-  let wroteText = false;
+  let text = "", refused = false, wroteText = false, reset = false;
+  const stopped = () => { if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("stopped"); };
+
   for (let step = 0; step < MAX_STEPS; step++) {
+    const last = step === MAX_STEPS - 1;
     let message;
-    for (let attempt = 0; ; attempt++) {
-      const stream = client.messages.stream({
+    for (let retries = 0; ;) {
+      stopped();
+      const params = {
         model, max_tokens: 8000, system: SYSTEM, tools: TOOL_DEFS, messages,
-        output_config: { effort }, cache_control: { type: "ephemeral" },
-      });
+        ...(effort && effort !== "none" ? { output_config: { effort } } : {}), cache_control: { type: "ephemeral" },
+        // The final step can't ask for another search, so the turn always ends with an answer in words.
+        ...(last ? { tool_choice: { type: "none" } } : {}),
+      };
+      const stream = fallback
+        ? client.beta.messages.stream({ ...params, betas: [FALLBACK_BETA], fallbacks: "default" })
+        : client.messages.stream(params);
+      const abort = () => stream.abort?.();
+      signal?.addEventListener("abort", abort, { once: true });
       let first = true, streamed = false;
       stream.on("text", (delta) => {
         // Text from a later step starts a new paragraph.
@@ -203,18 +251,39 @@ export async function runAssistantTurn({ client, history, userText, today, tools
       });
       try { message = await stream.finalMessage(); break; }
       catch (err) {
-        // API errors (rate limits, overload, auth) go to the caller; a dropped connection or a tool input
+        stopped();
+        // A request the API won't accept, before anything has been shown or searched:
+        if (err instanceof Anthropic.BadRequestError && step === 0 && !streamed) {
+          // ...with the fallback option on: try once more without it, and stop sending it.
+          if (fallback) { fallback = false; fallbackRejected = true; console.warn("[assistant] The API turned down the fallback option; continuing without it.", err.message); continue; }
+          // ...with an earlier conversation attached: its history is no longer accepted, so start afresh.
+          if (messages.length > 1) { messages = [user]; reset = true; console.warn("[assistant] A stored conversation was no longer accepted; starting it afresh.", err.message); continue; }
+        }
+        // Other API errors (rate limits, overload, auth) go to the caller; a dropped connection or a tool input
         // that couldn't be read is tried once more, unless text already reached the member.
-        if (err instanceof Anthropic.APIError || attempt >= 1 || streamed) throw err;
-      }
+        if (err instanceof Anthropic.APIError || retries++ >= 1 || streamed) throw err;
+      } finally { signal?.removeEventListener("abort", abort); }
     }
     addUsage(usage, message.usage);
     if (message.stop_reason === "refusal") { refused = true; break; }
-    text += (text ? "\n\n" : "") + message.content.filter((b) => b.type === "text").map((b) => b.text).join("");
-    messages.push({ role: "assistant", content: message.content });
-    const uses = message.content.filter((b) => b.type === "tool_use");
-    // Only run tools on a turn that finished asking for them (a cut-off turn may hold half an input).
-    if (message.stop_reason !== "tool_use" || !uses.length) break;
+    const blocks = message.content || [];
+    const cut = blocks.findLastIndex((b) => b.type === "fallback");
+    const kept = cut < 0 ? blocks : blocks.filter((b, i) => i >= cut || !INTERNAL.includes(b.type));
+    const uses = blocks.slice(cut + 1).filter((b) => b.type === "tool_use");
+    const said = textOf(blocks);
+    if (said) text += (text ? "\n\n" : "") + said;
+    // Tools only run on a turn that finished asking for them. A reply cut off part-way through a tool call
+    // (it ran out of room) can't be stored as it is, because a tool call with no result would break the
+    // conversation for good, so only its words are kept.
+    // The same goes for a reply with no words at all: the member gets a sentence, and that is what is stored.
+    if (message.stop_reason !== "tool_use" || !uses.length) {
+      if (!said) send("text", { delta: `${wroteText ? "\n\n" : ""}${nothingSaid(cards)}` });
+      if (!said) text += (text ? "\n\n" : "") + nothingSaid(cards);
+      const plain = !said || kept.some((b) => b.type === "tool_use");
+      messages.push({ role: "assistant", content: plain ? [{ type: "text", text: said || nothingSaid(cards) }] : kept });
+      break;
+    }
+    messages.push({ role: "assistant", content: kept });
     const results = [];
     for (const u of uses) {
       const r = await tools.run(u.name, u.input);
@@ -226,9 +295,16 @@ export async function runAssistantTurn({ client, history, userText, today, tools
   if (refused) {
     // The refused turn isn't kept; the conversation records a plain answer instead.
     send("text", { delta: `${wroteText ? "\n\n" : ""}${REFUSAL_TEXT}` });
-    return { messages: [...history, user, { role: "assistant", content: [{ type: "text", text: REFUSAL_TEXT }] }], text: REFUSAL_TEXT, cards: [], usage, refused };
+    return { messages: [...(reset ? [] : history), user, { role: "assistant", content: [{ type: "text", text: REFUSAL_TEXT }] }], text: REFUSAL_TEXT, cards: [], usage, refused, reset };
   }
-  return { messages, text, cards, usage, refused };
+  if (messages.at(-1).role !== "assistant") {
+    // The steps ran out while the model was still searching: close the turn with a sentence so the
+    // conversation stays in order (every search answered, the model's turn last).
+    send("text", { delta: `${wroteText ? "\n\n" : ""}${nothingSaid(cards)}` });
+    text += (text ? "\n\n" : "") + nothingSaid(cards);
+    messages.push({ role: "assistant", content: [{ type: "text", text: nothingSaid(cards) }] });
+  }
+  return { messages, text, cards, usage, refused, reset };
 }
 
 // Estimated cost in US cents, at Claude Opus 5.5 list prices ($4 / $20 per million input / output tokens,

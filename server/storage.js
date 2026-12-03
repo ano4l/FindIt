@@ -40,6 +40,8 @@ export function createStorage({ uploadsDir }) {
         if (!r.ok) throw new Error(`Supabase Storage upload failed (${r.status}): ${(await r.text()).slice(0, 300)}`);
         return `${base}/storage/v1/object/public/${SUPABASE_BUCKET}/${name}`;
       },
+      // True for the address of a photo in FindIt's own bucket.
+      ownsUrl: (url) => url.startsWith(`${base}/storage/v1/object/public/${SUPABASE_BUCKET}/`),
       // Saves one backup file in the private bucket, replacing any file of the same name.
       async putBackup(name, body) {
         const r = await fetch(`${base}/storage/v1/object/${SUPABASE_BACKUP_BUCKET}/${name}`, {
@@ -63,6 +65,7 @@ export function createStorage({ uploadsDir }) {
       writeFileSync(resolve(uploadsDir, name), body);
       return `/uploads/${name}`;
     },
+    ownsUrl: (url) => /^\/uploads\/[\w.-]+$/.test(url),
     async ensureBucket() { return "local"; },
   };
 }

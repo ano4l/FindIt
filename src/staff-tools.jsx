@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, Search, XCircle } from "lucide-react";
 import { PLANS, PLAN_CODES, planName } from "../shared/plans.js";
 import { api, daysAgo, formatDate } from "./api.js";
+import { Loading } from "./ui.jsx";
 
 const usd = (cents) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const SUB_STATUS = { active: "Active", trialing: "Trial", past_due: "Payment failing", canceled: "Cancelled", unpaid: "Unpaid", incomplete: "Incomplete", incomplete_expired: "Expired", paused: "Paused" };
@@ -12,8 +13,9 @@ export function MembersTab({ user, run, setError }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState("");
   const [open, setOpen] = useState(null);
-  const load = () => api.admin.members(query).then((r) => setRows(r.members)).catch((e) => setError(e.message));
+  const load = () => { setFailed(""); return api.admin.members(query).then((r) => setRows(r.members)).catch((e) => setFailed(e.message)); };
   useEffect(() => { setRows(null); load(); }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
   if (open) return <MemberDetail id={open} user={user} run={run} setError={setError} onBack={() => { setOpen(null); load(); }} />;
   return (
@@ -24,7 +26,7 @@ export function MembersTab({ user, run, setError }) {
           <button className="button"><Search size={14} /> Search</button>
         </div>
       </form>
-      {!rows ? <p role="status">Loading members…</p> : rows.length === 0 ? <p className="account-empty">No accounts match.</p> : (
+      {!rows ? <Loading what="members" error={failed} onRetry={load} /> : rows.length === 0 ? <p className="account-empty">No accounts match.</p> : (
         <div className="table-wrap">
           <table className="staff-table">
             <thead><tr><th>Account</th><th>Plan</th><th>Joined</th><th>Last sign-in</th><th>Using</th><th>Actions</th></tr></thead>
@@ -34,7 +36,8 @@ export function MembersTab({ user, run, setError }) {
                   <td><strong>{m.name}</strong><br /><small>{m.email}</small><div className="row-flags">
                     {m.role !== "member" && <span className="pill pill-published">{m.role}</span>}
                     {m.status === "suspended" && <span className="pill pill-removed">suspended</span>}
-                    {!m.emailVerified && <span className="flag">Email not confirmed</span>}
+                    {!m.emailVerified ? <span className="flag">Email not confirmed</span>
+                      : m.emailProven === false && <span className="flag" title="This account was made while confirmation emails were off, so nobody has shown the address is theirs.">Address not proven</span>}
                   </div></td>
                   <td>{m.planName}<br /><small>{m.planSource === "subscription" ? SUB_STATUS[m.subscription?.status] || "Paid" : m.planSource === "grant" ? `Given${m.planExpiresAt ? ` until ${formatDate(m.planExpiresAt)}` : ""}` : ""}</small></td>
                   <td>{formatDate(m.createdAt)}</td>
@@ -54,9 +57,10 @@ export function MembersTab({ user, run, setError }) {
 function MemberDetail({ id, user, run, setError, onBack }) {
   const [d, setD] = useState(null);
   const [grant, setGrant] = useState({ plan: "team", days: "365", reason: "" });
-  const load = () => api.admin.member(id).then(setD).catch((e) => setError(e.message));
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); return api.admin.member(id).then(setD).catch((e) => setFailed(e.message)); };
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <p role="status">Loading the account…</p>;
+  if (!d) return <><button className="link-button" onClick={onBack}>← All members</button><Loading what="the account" error={failed} onRetry={load} /></>;
   const m = d.member;
   const admin = user.role === "admin";
   const self = m.id === user.id;
@@ -68,7 +72,7 @@ function MemberDetail({ id, user, run, setError, onBack }) {
       <dl className="provider-facts">
         <dt>Role</dt><dd>{m.role}{m.status === "suspended" && " (suspended)"}</dd>
         <dt>Plan</dt><dd>{m.planName} · {m.planSource === "subscription" ? "paid" : m.planSource === "grant" ? "given by staff" : "free"}</dd>
-        <dt>Joined</dt><dd>{formatDate(m.createdAt)}{m.emailVerified ? "" : " · email not confirmed"}</dd>
+        <dt>Joined</dt><dd>{formatDate(m.createdAt)}{!m.emailVerified ? " · email not confirmed" : m.emailProven === false ? " · address not proven (no confirmation link has been opened)" : ""}</dd>
         <dt>Last sign-in</dt><dd>{m.lastLoginAt ? `${formatDate(m.lastLoginAt)} (${daysAgo(m.lastLoginAt)})` : "Never"}</dd>
         <dt>Using</dt><dd>{m.usage.favourites ?? "–"} saved places · {m.usage.savedSearches ?? "–"} saved searches · {m.usage.shortlists ?? "–"} shortlists</dd>
         {d.providers.length > 0 && <><dt>Provider</dt><dd>{d.providers.map((p) => `${p.name} (${p.status})`).join(", ")}</dd></>}
@@ -79,7 +83,7 @@ function MemberDetail({ id, user, run, setError, onBack }) {
         {!self && (m.status === "active"
           ? <button className="button danger-button" onClick={() => window.confirm(`Suspend ${m.email}? They'll be signed out and can't sign in until reactivated.`) && act(() => api.admin.setMemberStatus(m.id, "suspended"), "Account suspended.")}>Suspend</button>
           : <button className="button" onClick={() => act(() => api.admin.setMemberStatus(m.id, "active"), "Account reactivated.")}>Reactivate</button>)}
-        <button className="button" onClick={() => act(() => api.admin.signOutMember(m.id), "Signed out everywhere.")}>Sign out everywhere</button>
+        <button className="button" onClick={() => (!self || window.confirm("This signs you out on this device too, and you’ll need to sign in again. Continue?")) && act(() => api.admin.signOutMember(m.id), "Signed out everywhere.")}>Sign out everywhere</button>
         {admin && !self && (
           <label className="inline-label">Role
             <select value={m.role} onChange={(e) => window.confirm(`Make ${m.email} ${e.target.value === "admin" ? "an admin" : `a ${e.target.value}`}?`) && act(() => api.admin.setMemberRole(m.id, e.target.value), "Role changed.")}>
@@ -125,9 +129,10 @@ function MemberDetail({ id, user, run, setError, onBack }) {
 /* ------------------------------------------------------------- Quality */
 export function QualityTab({ run, setError }) {
   const [q, setQ] = useState(null);
-  const load = () => api.admin.quality().then(setQ).catch((e) => setError(e.message));
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); return api.admin.quality().then(setQ).catch((e) => setFailed(e.message)); };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!q) return <p role="status">Checking listings…</p>;
+  if (!q) return <Loading what="the listing checks" error={failed} onRetry={load} />;
   const act = async (fn, message) => { if (await run(fn, message)) load(); };
   const view = (id) => <a className="row-link" href={`/apartments/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer">View <ExternalLink size={11} /></a>;
   return (
@@ -167,10 +172,12 @@ export function QualityTab({ run, setError }) {
 }
 
 /* ------------------------------------------------------------ Business */
-export function BusinessTab({ setError }) {
+export function BusinessTab() {
   const [b, setB] = useState(null);
-  useEffect(() => { api.admin.business().then(setB).catch((e) => setError(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!b) return <p role="status">Adding up…</p>;
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); return api.admin.business().then(setB).catch((e) => setFailed(e.message)); };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!b) return <Loading what="the totals" error={failed} onRetry={load} />;
   return (
     <>
       <div className="staff-metrics">
@@ -227,15 +234,18 @@ export function BusinessTab({ setError }) {
 }
 
 /* -------------------------------------------------------------- System */
-const JOB_NAMES = { backup: "Nightly backup", prune: "Daily clean-up", "alerts-daily": "Daily alert emails", "alerts-instant": "Hourly alert emails", "provider-nudge": "Weekly provider reminder" };
-export function SystemTab({ setError }) {
+const JOB_NAMES = { backup: "Nightly backup", prune: "Daily clean-up", "billing-recheck": "Daily check of memberships with Stripe", "alerts-daily": "Daily alert emails", "alerts-instant": "Hourly alert emails", "provider-nudge": "Weekly provider reminder" };
+export function SystemTab() {
   const [h, setH] = useState(null);
   const [errs, setErrs] = useState(null);
-  useEffect(() => {
-    api.admin.health().then(setH).catch((e) => setError(e.message));
-    api.admin.clientErrors().then(setErrs).catch(() => {});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!h) return <p role="status">Checking…</p>;
+  const [failed, setFailed] = useState("");
+  const load = () => {
+    setFailed("");
+    api.admin.health().then(setH).catch((e) => setFailed(e.message));
+    api.admin.clientErrors().then(setErrs).catch(() => setErrs({ errors: [], lastDay: 0 }));
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!h) return <Loading what="the system checks" error={failed} onRetry={load} />;
   const Status = ({ ok, children }) => <span className={`health ${ok ? "is-ok" : "is-bad"}`}>{ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />} {children}</span>;
   return (
     <>

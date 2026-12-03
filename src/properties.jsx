@@ -6,7 +6,7 @@ import {
 import { AMENITIES, AVAILABILITY, PETS, PROPERTY_REPORT_REASONS, NEIGHBORHOODS, bedsLabel, isStaff, money } from "../shared/catalog.js";
 import { api, formatDate, formatDay, daysAgo, withQuery } from "./api.js";
 import {
-  AvailabilityBadge, EmptyState, Freshness, Link, Photo, ReportForm, SaveButton, breakableEmail, go, session, usePageTitle,
+  AvailabilityBadge, EmptyState, ErrorBoundary, Freshness, Link, Photo, ReportForm, SaveButton, breakableEmail, go, session, usePageTitle,
   bathsText, bedsText, priceText, sqftText,
 } from "./ui.jsx";
 
@@ -21,7 +21,7 @@ const FILTER_KEYS = ["q", "beds", "baths", "minRent", "maxRent", "moveIn", "avai
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
 /* --------------------------------------------------------------- Card */
-export function PropertyCard({ property: p, saved, onSave }) {
+export function PropertyCard({ property: p, saved, onSave, extra = null }) {
   const href = `/apartments/${encodeURIComponent(p.id)}`;
   return (
     <article className="prop-card">
@@ -29,6 +29,7 @@ export function PropertyCard({ property: p, saved, onSave }) {
         <Link href={href} tabIndex={-1} aria-hidden="true"><Photo src={p.photos[0]} alt="" className="card-photo" /></Link>
         <AvailabilityBadge value={p.availability} className="prop-card-badge" />
         <SaveButton saved={saved} onClick={() => onSave(p)} label={p.name} />
+        {extra}
       </div>
       <div className="prop-card-body">
         {p.source === "Sample data" && <span className="sample-note">Sample listing</span>}
@@ -125,7 +126,7 @@ const chipLabel = (k, v) => ({
   pets: v === "dogs" ? "Dogs allowed" : "Cats allowed",
 }[k] || v);
 
-export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
+export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null, cardExtra = null }) {
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const [state, setState] = useState({ status: "loading", items: [], total: 0, page: 1, error: "" });
   const [moreBusy, setMoreBusy] = useState(false);
@@ -205,7 +206,11 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
             </div>
           )}
           {mapView ? (
-            <Suspense fallback={<p role="status">Loading the map…</p>}><ResultsMap search={mapSearch} /></Suspense>
+            // If the map can't start (an old browser, graphics switched off, a dropped connection while it
+            // loads), the rest of the page carries on and the list is one click away.
+            <ErrorBoundary fallback={<EmptyState icon={<MapIcon size={22} />} title="The map couldn’t be shown" action={<button className="button button-dark" onClick={() => set({ view: "" })}>Show the list</button>}>Your browser couldn’t draw the map. The list has the same apartments.</EmptyState>}>
+              <Suspense fallback={<p role="status">Loading the map…</p>}><ResultsMap search={mapSearch} onList={() => set({ view: "" })} /></Suspense>
+            </ErrorBoundary>
           ) : state.status === "error" ? (
             <EmptyState icon={<CloudOff size={22} />} title="We couldn’t load apartments" action={<button className="button button-dark" onClick={() => setAttempt((n) => n + 1)}>Try again</button>}>{state.error}</EmptyState>
           ) : state.status === "loading" && !state.items.length ? (
@@ -218,7 +223,7 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null }) {
             </EmptyState>
           ) : (
             <>
-              <div className={`prop-grid ${state.status === "loading" ? "is-refreshing" : ""}`}>{state.items.map((p) => <PropertyCard key={p.id} property={p} saved={isSaved(p.id)} onSave={onSave} />)}</div>
+              <div className={`prop-grid ${state.status === "loading" ? "is-refreshing" : ""}`}>{state.items.map((p) => <PropertyCard key={p.id} property={p} saved={isSaved(p.id)} onSave={onSave} extra={cardExtra?.(p)} />)}</div>
               {state.items.length < state.total && (
                 <div className="load-more">
                   {moreError && <p className="form-error" role="alert">We couldn’t load more apartments. {moreError}</p>}

@@ -24,7 +24,8 @@ Everything the code needs for a paid launch is built (phases 1–8, see `milesto
 - [ ] **Stripe live mode** activated (identity checks take days): products and yearly prices with the lookup keys, terms URL, billing portal, renewal emails and retry rules, webhook endpoint (README → Payments). `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for Production only.
 - [ ] **Anthropic**: API key, monthly spend limit, `ANTHROPIC_API_KEY`. Run `pnpm assistant:eval` and set `ASSISTANT_MODEL` / `ASSISTANT_EFFORT` to the cheapest option that passes.
 - [ ] Map: OpenFreeMap works with no key. For MapTiler, set `VITE_MAP_STYLE_URL` with a domain-restricted key.
-- [ ] Secrets: `CRON_SECRET` and `LINK_SIGNING_SECRET` (different long random strings) for Production and Preview.
+- [ ] Secrets: `CRON_SECRET` and `LINK_SIGNING_SECRET` (different long random strings) for Production and Preview. Alert emails can't be made on the hosted site without one of them.
+- [ ] After email is switched on: accounts created before then haven't confirmed their address, so their alert emails wait until they open a confirmation link (Account → Searches offers one). Tell beta members, or send them a password-reset link, which counts.
 - [ ] First admin account created on production (sign up first, or `pnpm staff … --admin`).
 - [ ] Staff console → **System** shows every service and secret as set up.
 
@@ -52,7 +53,8 @@ Everything the code needs for a paid launch is built (phases 1–8, see `milesto
 2. Set `FINDIT_ALLOW_INDEXING=true` for Production and redeploy (the noindex tag goes, `robots.txt` opens and `/sitemap.xml` lists public pages).
 3. Submit the sitemap in Google Search Console.
 4. Watch Staff → System, Vercel logs and Stripe for the first day.
-- **Rollback:** Vercel → Deployments → promote the previous deployment. Migrations only add tables and columns, so the previous code keeps working.
+- **Rollback:** Vercel → Deployments → promote the previous deployment. Between Milestone 2 deployments this is safe: those database updates only add tables and columns, so earlier Milestone 2 code keeps working.
+- **Rolling back to Milestone 1 code is different.** Update 003 turned every staff account into an `admin`, a role Milestone 1 code doesn't know, so staff would lose access to the console. If you ever have to go back that far, first run `update users set role = 'staff' where role = 'admin';` in Supabase's SQL editor. When you return to Milestone 2 code, make yourself an admin again with `pnpm staff you@example.com 'your password' --admin`.
 
 ## Acceptance demo (sign-off)
 | # | Steps | Passes when |
