@@ -67,6 +67,30 @@ export const emails = {
       headers: { "List-Unsubscribe": `<${oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     };
   },
+  // Providers: applications (to the FindIt team), decisions and the weekly freshness reminder.
+  providerApplied: ({ providerName, kind, applicant, email, role, managed, siteUrl }) => ({
+    subject: `New provider application: ${providerName}`,
+    text: `${applicant} <${email}> applied for a provider account.\n\nCompany or owner: ${providerName} (${kind})\nTheir role: ${role}\nProperties they manage:\n${managed}\n\nReview it in the staff console (Providers tab): ${siteUrl}/staff`,
+  }),
+  providerDecision: ({ name, providerName, status, note, siteUrl }) => ({
+    subject: status === "approved" ? `Your FindIt provider account for ${providerName} is approved` : status === "suspended" ? `Your FindIt provider account for ${providerName} is suspended` : `Your FindIt provider application for ${providerName}`,
+    text: `Hi ${name},\n\n${status === "approved"
+      ? `Your provider account for ${providerName} is approved. You can now add listings, update availability and rents, and upload photos from the provider portal:\n${siteUrl}/provider`
+      : status === "suspended" ? `Your provider account for ${providerName} has been suspended, so changes can't be made from the portal for now.`
+      : `We weren't able to approve the provider application for ${providerName}.`}${note ? `\n\nNote from the FindIt team: ${note}` : ""}\n\nQuestions? Reply through ${siteUrl}/contact`,
+  }),
+  submissionDecision: ({ name, listingName, approved, note, isNew, siteUrl }) => ({
+    subject: approved ? `${isNew ? "Your new listing" : "Your changes to"} ${listingName} ${isNew ? "is live" : "are live"} on FindIt` : `Your ${isNew ? "listing" : "changes to"} ${listingName} need another look`,
+    text: `Hi ${name},\n\n${approved ? `The FindIt team approved ${isNew ? `your new listing ${listingName}. It's now on FindIt.` : `your changes to ${listingName}. They're now on FindIt.`}` : `The FindIt team didn't approve ${isNew ? `the new listing ${listingName}` : `your changes to ${listingName}`}.`}${note ? `\n\nNote from the FindIt team: ${note}` : ""}\n\nSee your listings: ${siteUrl}/provider`,
+  }),
+  claimDecision: ({ name, listingName, approved, note, siteUrl }) => ({
+    subject: approved ? `You now manage ${listingName} on FindIt` : `Your request to manage ${listingName}`,
+    text: `Hi ${name},\n\n${approved ? `You can now update ${listingName} from the provider portal.` : `We couldn't confirm that you manage ${listingName}.`}${note ? `\n\nNote from the FindIt team: ${note}` : ""}\n\n${siteUrl}/provider`,
+  }),
+  providerNudge: ({ name, providerName, listings, days, siteUrl }) => ({
+    subject: `${listings.length} ${providerName} listing${listings.length === 1 ? "" : "s"} on FindIt need${listings.length === 1 ? "s" : ""} an availability check`,
+    text: `Hi ${name},\n\nRenters see when availability was last confirmed. These listings haven't been confirmed in the last ${days} days:\n\n${listings.slice(0, 30).map((l) => `- ${l}`).join("\n")}${listings.length > 30 ? `\n…and ${listings.length - 30} more` : ""}\n\nUpdate them, or press "Still accurate" if nothing has changed, in the provider portal:\n${siteUrl}/provider`,
+  }),
   // Sent to the FindIt team; replying goes to the person who wrote.
   contact: ({ name, email, topic, message }) => ({
     subject: `FindIt enquiry (${topic}) from ${name}`,

@@ -128,6 +128,9 @@ export default function authRoutes(app, ctx) {
   app.get("/api/auth/me", async (req, res) => res.json({
     user: req.user ? userOut(req.user) : null,
     membership: req.user ? await entitlements.summary(req.user) : null,
+    // The provider this account acts for, if any, so the site can link to the provider portal.
+    provider: req.user ? (await db.get(`select p.id, p.name, p.status from providers p join provider_members m on m.provider_id = p.id
+      where m.user_id = ? order by case p.status when 'approved' then 0 when 'pending' then 1 else 2 end limit 1`, req.user.id)) || null : null,
     emailOn: emailOn(), billingOn: billingOn(),
   }));
 

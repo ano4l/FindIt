@@ -90,8 +90,10 @@ export async function openDb(url = process.env.DATABASE_URL) {
 
 // The tables worth keeping, in the order they must be restored (a row's references come first).
 // Sessions, email links, rate limits and the mail log are left out: they are short-lived.
-export const BACKUP_TABLES = ["users", "locators", "properties", "favourites", "property_favourites", "reports", "contact_messages", "audit_log", "plan_grants", "subscriptions", "invoices",
-  "saved_searches", "shortlists", "shortlist_items", "share_links"];
+// (Providers come before properties, because a listing can point at the provider that manages it.)
+export const BACKUP_TABLES = ["users", "locators", "providers", "provider_members", "properties", "favourites", "property_favourites",
+  "reports", "contact_messages", "audit_log", "plan_grants", "subscriptions", "invoices",
+  "saved_searches", "shortlists", "shortlist_items", "share_links", "listing_submissions", "listing_claims"];
 
 // Reads every backed-up table at one moment in time, so rows never point at something the copy lacks.
 export function exportTables(db) {

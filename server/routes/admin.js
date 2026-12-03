@@ -1,40 +1,16 @@
 // The staff console's API: listings, locator profiles, photo uploads, reports, contact messages,
 // the summary numbers and the activity log. Every route needs a staff account.
 import express from "express";
-import { newToken } from "../security.js";
-import { HttpError, bad, notFound, clean, NOW } from "../http.js";
+import { bad, notFound, clean, NOW } from "../http.js";
 import { PHOTO_TYPES } from "../storage.js";
-import { parseLocator, parseProperty, propertyOut, locatorOut, imageType } from "../listings.js";
+import { MAX_UPLOAD } from "../store.js";
+import { parseLocator, parseProperty, propertyOut, locatorOut } from "../listings.js";
 import { AVAILABILITY, STALE_DAYS } from "../../shared/catalog.js";
 
-// Vercel functions accept request bodies up to 4.5 MB; the staff console shrinks photos before upload.
-const MAX_UPLOAD = 4 * 1024 * 1024;
-
 export default function adminRoutes(app, ctx) {
-  const { db, storage, emailOn, needStaff, audit, listingChanged } = ctx;
+  const { db, emailOn, needStaff, audit, listingChanged } = ctx;
 
-  const slug = (s, fallback) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || fallback;
-  const uniqueId = async (table, name, fallback) => {
-    let id = slug(name, fallback);
-    while (await db.get(`select 1 from ${table} where id = ?`, id)) id = `${slug(name, fallback)}-${newToken().slice(0, 4).toLowerCase()}`;
-    return id;
-  };
-  // Column names come from the parse* functions, never from the request.
-  const insertRow = (table, id, data, status, userId) => {
-    const cols = Object.keys(data);
-    const values = cols.map((c) => (data[c] === NOW ? "now()" : "?"));
-    return db.run(`insert into ${table} (id, ${cols.join(",")}, status, updated_by) values (?, ${values.join(",")}, ?, ?)`,
-      id, ...cols.filter((c) => data[c] !== NOW).map((c) => data[c]), status, userId);
-  };
-  const updateRow = (table, id, data, userId) => {
-    const cols = Object.keys(data);
-    if (!cols.length) return null;
-    return db.run(`update ${table} set ${cols.map((c) => `${c} = ${data[c] === NOW ? "now()" : "?"}`).join(",")}, updated_at = now(), updated_by = ? where id = ?`,
-      ...cols.filter((c) => data[c] !== NOW).map((c) => data[c]), userId, id);
-  };
-  // Keeps only the columns whose value actually differs from the stored row.
-  const changedOnly = (existing, data) => Object.fromEntries(Object.entries(data).filter(([c, v]) => (existing[c] ?? null) !== (v ?? null)));
-  const fieldNames = (cols) => cols.map((c) => c.replace(/_/g, " ")).join(", ");
+  const { uniqueId, insertRow, updateRow, changedOnly, fieldNames, savePhoto } = ctx.store;
   const staffRows = (table, out) => async (where, ...params) =>
     (await db.all(`select t.*, u.name as updated_by_name from ${table} t left join users u on u.id = t.updated_by where ${where} order by t.updated_at desc`, ...params))
       .map((r) => ({ ...out(r), updatedBy: r.updated_by_name || "" }));
@@ -136,13 +112,7 @@ export default function adminRoutes(app, ctx) {
 
   // Photo uploads (JPEG, PNG or WebP, sent as the raw request body). The content is checked, not just the header.
   app.post("/api/admin/uploads", needStaff, express.raw({ type: Object.values(PHOTO_TYPES), limit: MAX_UPLOAD }), async (req, res) => {
-    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-    const ext = imageType(body);
-    if (!ext) throw bad("Upload a JPEG, PNG or WebP image under 4 MB.");
-    const name = `${newToken().slice(0, 24)}.${ext}`;
-    let url;
-    try { url = await storage.put(name, body, PHOTO_TYPES[ext]); }
-    catch (e) { console.error(e); throw new HttpError(e.status || 502, e.status ? e.message : "The photo couldn't be stored. Please try again."); }
+    const { name, url } = await savePhoto(req.body);
     await audit(req, "uploaded", "photo", name);
     res.status(201).json({ url });
   });
@@ -188,6 +158,8 @@ export default function adminRoutes(app, ctx) {
       openReports: await c("select count(*)::int as n from reports where status='open'"),
       openMessages: await c("select count(*)::int as n from contact_messages where not handled"),
       members: await c("select count(*)::int as n from users where role='member'"),
+      pendingProviders: await c("select count(*)::int as n from providers where status='pending'"),
+      pendingReviews: await c("select ((select count(*) from listing_submissions where status='pending') + (select count(*) from listing_claims where status='pending'))::int as n"),
       emailOn: emailOn(),
     });
   });
