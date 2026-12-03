@@ -27,6 +27,7 @@
     "@anthropic-ai/sdk": "^1.14.0",
     "@fontsource/dm-sans": "latest",
     "@fontsource/manrope": "latest",
+    "@vercel/functions": "^3.12.1",
     "@vitejs/plugin-react": "latest",
     "express": "^5.3.0",
     "lucide-react": "latest",

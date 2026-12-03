@@ -196,6 +196,8 @@ export function createApp(db, {
     if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid request." });
     if (err.type === "entity.too.large") return res.status(413).json({ error: "That file or request is too large." });
     if (err.status === 404 || err.statusCode === 404) return res.status(404).json({ error: "Not found." });
+    // The database didn't answer in time (server/db.js). Its connections have been replaced, so trying again works.
+    if (err.code === "db_timeout") { console.error(err.message); return res.status(503).set("Retry-After", "2").json({ error: "FindIt is busy at the moment. Please try again.", code: "busy" }); }
     console.error(err);
     res.status(500).json({ error: "Something went wrong on our side. Please try again." });
   });
