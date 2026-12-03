@@ -75,6 +75,11 @@ export const api = {
     share: (sid, b) => call("POST", `/shortlists/${sid}/links`, b),
     revoke: (sid, linkId) => call("DELETE", `/shortlists/${sid}/links/${linkId}`),
   },
+  alertsPaused: (paused) => call("PATCH", "/account/alerts", { paused }),
+  unsubscribe: {
+    info: (token) => call("GET", `/email/unsubscribe?token=${id(token)}`),
+    confirm: (token, scope) => call("POST", "/email/unsubscribe", { token, scope }),
+  },
   shared: (token) => call("GET", `/shared/${id(token)}`),
   billing: {
     checkout: (plan) => call("POST", "/billing/checkout", { plan }),

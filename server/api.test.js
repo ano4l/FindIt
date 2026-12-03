@@ -374,7 +374,7 @@ test("scheduled clean-up needs the cron secret and removes expired rows", async 
     assert.equal(r.status, 200);
     assert.ok((await r.json()).removed.sessions >= 1);
     assert.equal(await db.get("select 1 from sessions where token_hash = 'expired-session'"), undefined);
-    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox", "stripeEvents", "shareLinks"]);
+    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox", "stripeEvents", "listingEvents", "jobRuns", "shareLinks"]);
   } finally { delete process.env.CRON_SECRET; }
 });
 

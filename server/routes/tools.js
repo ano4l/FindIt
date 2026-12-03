@@ -31,7 +31,11 @@ export default function toolRoutes(app, ctx) {
     const rows = await db.all("select * from saved_searches where user_id = ? order by created_at desc", req.user.id);
     const listings = rows.length ? await publishedProperties() : [];
     const allowed = await entitlements.allowedIds(req.user, "savedSearches");
-    res.json({ searches: rows.map((r) => searchOut(r, searchProperties(listings, filtersFromQuery(r.query)), allowed)) });
+    res.json({
+      searches: rows.map((r) => searchOut(r, searchProperties(listings, filtersFromQuery(r.query)), allowed)),
+      // For the alert controls: whether alerts are paused, whether email is on, and what the plan allows.
+      alerts: { paused: !!req.user.alerts_paused, emailOn: ctx.emailOn(), frequencies: await entitlements.benefit(req.user, "alerts") },
+    });
   });
 
   app.post("/api/saved-searches", needUser, async (req, res) => {

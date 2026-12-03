@@ -16,6 +16,7 @@ export default function memberRoutes(app, ctx) {
       where user_id = ? and status in ('paid', 'open') order by created_at desc limit 12`, req.user.id);
     res.json({
       user: userOut(req.user), membership: await entitlements.summary(req.user),
+      alerts: { paused: !!req.user.alerts_paused, emailOn: ctx.emailOn() },
       invoices: invoices.map((i) => ({ id: i.id, amount: i.status === "paid" ? i.amount_paid : i.amount_due, currency: i.currency, status: i.status, paidAt: i.paid_at, createdAt: i.created_at, url: i.hosted_invoice_url })),
     });
   });

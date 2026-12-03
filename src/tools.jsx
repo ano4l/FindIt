@@ -1,7 +1,7 @@
 // A member's working tools: "Save this search", "Add to shortlist", the account sections for saved
 // searches, shortlists and recently viewed, and the public page a share link opens.
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, Link2, ListChecks, Lock, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Bell, BellOff, Check, Copy, Link2, ListChecks, Lock, Plus, Search, Trash2, X } from "lucide-react";
 import { AVAILABILITY, money } from "../shared/catalog.js";
 import { api, daysAgo, formatDate } from "./api.js";
 import { EmptyState, Freshness, Link, UpgradePrompt, go, usePageTitle } from "./ui.jsx";
@@ -115,8 +115,17 @@ export function SearchesSection() {
   const [state, setState] = useState({ status: "loading", items: [] });
   const [error, setError] = useState(null);
   const [renaming, setRenaming] = useState(null);
-  const load = () => api.searches.list().then((r) => setState({ status: "ready", items: r.searches })).catch((e) => setState({ status: "error", items: [], error: e.message }));
+  const load = () => api.searches.list().then((r) => setState({ status: "ready", items: r.searches, alerts: r.alerts })).catch((e) => setState({ status: "error", items: [], error: e.message }));
   useEffect(() => { load(); }, []);
+  // Turns a search's alerts on or off, or changes how often they come.
+  const setAlerts = async (s, patch) => {
+    setError(null);
+    try { await api.searches.update(s.id, patch); load(); } catch (e) { setError(e); }
+  };
+  const pauseAll = async (paused) => {
+    setError(null);
+    try { await api.alertsPaused(paused); load(); } catch (e) { setError(e); }
+  };
   const open = async (s) => { try { await api.searches.opened(s.id); } catch { /* still open it */ } go(`/apartments${s.query ? `?${s.query}` : ""}`); };
   const remove = async (s) => {
     if (!window.confirm(`Delete the saved search “${s.name}”?`)) return;
@@ -133,8 +142,16 @@ export function SearchesSection() {
     <>
       <div className="tool-intro">
         <h2>Saved searches{state.items.length ? ` (${state.items.length})` : ""}</h2>
-        <p className="account-muted">Use “Save this search” on the Apartments page to keep a search and come back to it in one click.</p>
+        <p className="account-muted">Use “Save this search” on the Apartments page to keep a search and come back to it in one click. Turn on alerts to get an email when a new or newly available listing matches, or when a price drops.</p>
       </div>
+      {state.alerts && !state.alerts.emailOn && <p className="plan-status is-warn">Alert emails start once FindIt’s email is switched on. You can set alerts up now.</p>}
+      {state.alerts && state.items.some((s) => s.alertsOn) && (
+        <div className={`alerts-bar${state.alerts.paused ? " is-paused" : ""}`}>
+          <Bell size={16} aria-hidden="true" />
+          <span>{state.alerts.paused ? "All alert emails are paused." : "Alert emails are on for the searches marked below."}</span>
+          <button className="button button-small" onClick={() => pauseAll(!state.alerts.paused)}>{state.alerts.paused ? "Resume alerts" : "Pause all alerts"}</button>
+        </div>
+      )}
       {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} onClose={() => setError(null)} /> : <p className="form-error" role="alert">{error.message}</p>)}
       {state.items.length === 0 ? (
         <div className="account-empty"><p>You haven’t saved any searches yet.</p><Link className="button button-dark" href="/apartments">Search apartments</Link></div>
@@ -156,6 +173,21 @@ export function SearchesSection() {
                   {s.updatedSince > 0 && <> · <b className="tool-new">{s.updatedSince} new or updated</b> since you last looked</>}
                 </span>
                 {s.locked && <ReadOnly />}
+                <div className="alert-controls">
+                  <label className="check-label">
+                    <input type="checkbox" checked={s.alertsOn} disabled={s.locked && !s.alertsOn} onChange={(e) => setAlerts(s, { alertsOn: e.target.checked })} />
+                    Email alerts
+                  </label>
+                  {s.alertsOn && (
+                    <label className="alert-frequency">
+                      <span className="visually-hidden">How often</span>
+                      <select value={s.frequency} onChange={(e) => setAlerts(s, { alertsOn: true, frequency: e.target.value })}>
+                        <option value="daily">Daily digest</option>
+                        <option value="instant">{state.alerts?.frequencies?.includes("instant") ? "As soon as possible" : "As soon as possible (Power User)"}</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
               </div>
               <div className="tool-actions">
                 <button className="button button-small button-dark" onClick={() => open(s)}>Open</button>
@@ -441,6 +473,46 @@ export function SharedShortlistPage({ token, isSaved, onSave }) {
         <Link className="button button-dark" href="/apartments">Search apartments <ArrowRight size={15} /></Link>
       </section>
       <p className="account-muted">This link works until {formatDate(shortlist.expiresAt)}.</p>
+    </main>
+  );
+}
+
+/* ------------------------------------------------ Unsubscribe (from an email) */
+// Opening the link only shows what it would turn off; the button does it. (Mail scanners open links.)
+export function UnsubscribePage({ token }) {
+  usePageTitle("Email alerts");
+  const [state, setState] = useState({ status: "loading" });
+  useEffect(() => {
+    api.unsubscribe.info(token).then((r) => setState({ status: "ready", ...r })).catch((e) => setState({ status: "error", error: e.message }));
+  }, [token]);
+  const confirm = async (scope) => {
+    setState((x) => ({ ...x, busy: scope }));
+    try { const r = await api.unsubscribe.confirm(token, scope); setState((x) => ({ ...x, busy: "", done: r.done })); }
+    catch (e) { setState((x) => ({ ...x, busy: "", error: e.message })); }
+  };
+  let body;
+  if (state.status === "loading") body = <p role="status">One moment…</p>;
+  else if (state.status === "error") body = <p className="form-error" role="alert">{state.error}</p>;
+  else if (state.done) {
+    body = <p className="form-ok" role="status">{state.done === "search" ? `Alerts for “${state.search?.name}” are off.` : state.done === "gone" ? "That account no longer exists, so there's nothing to send." : "All FindIt alert emails are off."} You can turn them back on from your account at any time.</p>;
+  } else {
+    body = (
+      <>
+        <p className="lede">{state.search ? <>Stop emails about new and updated listings for your saved search <strong>“{state.search.name}”</strong>?</> : <>Stop all FindIt alert emails?</>}</p>
+        {state.error && <p className="form-error" role="alert">{state.error}</p>}
+        <div className="account-card-actions">
+          {state.search && <button className="button button-dark" onClick={() => confirm("search")} disabled={!!state.busy}>Stop alerts for this search</button>}
+          <button className={`button${state.search ? "" : " button-dark"}`} onClick={() => confirm("all")} disabled={!!state.busy}><BellOff size={15} /> Stop all alerts</button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <main className="page-shell route-page info-page">
+      <div className="eyebrow">EMAIL ALERTS</div>
+      <h1>Unsubscribe</h1>
+      {body}
+      <p><Link className="text-link" href="/account/searches">Manage alerts in your account <ArrowRight size={14} /></Link></p>
     </main>
   );
 }

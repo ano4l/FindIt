@@ -7,7 +7,7 @@ import { StaffConsole } from "./staff.jsx";
 import { api } from "./api.js";
 import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, usePageTitle } from "./ui.jsx";
 import { PricingPage } from "./pricing.jsx";
-import { SaveSearchButton, SharedShortlistPage, ShortlistButton } from "./tools.jsx";
+import { SaveSearchButton, SharedShortlistPage, ShortlistButton, UnsubscribePage } from "./tools.jsx";
 import { ApartmentsPage, PropertyPage } from "./properties.jsx";
 import { LocatorProfilePage, LocatorsPage } from "./locators.jsx";
 import {
@@ -112,6 +112,7 @@ function App() {
   if (route === "/locators" || route === "/locators/") return shell(<LocatorsPage search={search} isSaved={isSaved("locators")} onSave={saveLocator} />);
   if (locatorMatch) return shell(<LocatorProfilePage id={decodeURIComponent(locatorMatch[1])} isSaved={isSaved("locators")} onSave={saveLocator} isPropertySaved={isSaved("properties")} onSaveProperty={saveProperty} />);
   if (route === "/contact") return shell(<ContactPage search={search} />);
+  if (route === "/unsubscribe") return shell(<UnsubscribePage token={params.get("token") || ""} />);
   if (route === "/pricing") return shell(<PricingPage user={user} membership={membership} billingOn={billingOn} search={search} />);
   const Info = INFO_PAGES[route];
   if (Info) return shell(<Info />);

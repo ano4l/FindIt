@@ -1,6 +1,10 @@
 // The text of every email FindIt sends. Each template returns { subject, text } (and later html), so the
 // wording lives in one place and routes only decide who gets what.
 
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const usd = (n) => `$${Number(n).toLocaleString("en-US")}`;
+const day = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Chicago" });
+
 export const emails = {
   verify: ({ name, link }) => ({
     subject: "Confirm your FindIt email address",
@@ -18,6 +22,51 @@ export const emails = {
     subject: `Welcome to FindIt ${planName}`,
     text: `Hi ${name},\n\nThanks for joining FindIt ${planName}. Your plan is active now.\n\nSee what it includes, download receipts or update your payment details from your account:\n${siteUrl}/account/membership\n\nYour membership renews automatically each year until you cancel. You can cancel any time from that page and keep your plan until the end of the year you've paid for.`,
   }),
+  // One email a run with what changed for each of the member's saved searches. `sections` is
+  // [{ search, items: [{ property, reasons }] }]; at most `max` listings are listed, the rest are linked.
+  alertDigest: ({ name, siteUrl, sections, max, unsubscribeAll, unsubscribeFor, oneClick, describe }) => {
+    const total = sections.reduce((n, s) => n + s.items.length, 0);
+    const subject = sections.length === 1
+      ? `${total} ${total === 1 ? "update" : "updates"} for “${sections[0].search.name}”`
+      : `${total} updates for your saved searches on FindIt`;
+    let shown = 0;
+    const text = [], html = [];
+    for (const sec of sections) {
+      const items = sec.items.slice(0, Math.max(0, max - shown));
+      shown += items.length;
+      const more = sec.items.length - items.length;
+      const searchUrl = `${siteUrl}/apartments${sec.search.query ? `?${sec.search.query}` : ""}`;
+      text.push(`\n${sec.search.name}\n${"-".repeat(Math.min(sec.search.name.length, 60))}`);
+      html.push(`<h2 style="margin:28px 0 8px;font-size:17px;color:#0d2943">${esc(sec.search.name)}</h2>`);
+      for (const { property: p, reasons } of items) {
+        const d = describe(p);
+        const url = `${siteUrl}/apartments/${encodeURIComponent(p.id)}`;
+        const line = [p.neighborhood, d.rent != null ? `from ${usd(d.rent)}/mo` : "price not provided", `${d.availability}${d.checked ? ` (checked ${day(d.checked)})` : ""}`].filter(Boolean).join(" · ");
+        text.push(`\n${p.name} (${reasons.join("; ")})\n${line}\n${url}`);
+        html.push(`<div style="margin:0 0 14px;padding:12px 14px;border:1px solid #e3e9e7;border-radius:10px">
+<div style="font-size:12px;font-weight:700;color:#0f6f6c;text-transform:uppercase;letter-spacing:.04em">${esc(reasons.join(" · "))}</div>
+<a href="${esc(url)}" style="display:block;margin:4px 0 2px;font-size:16px;font-weight:700;color:#0d2943;text-decoration:none">${esc(p.name)}</a>
+<div style="font-size:14px;color:#3c525c">${esc(line)}</div></div>`);
+      }
+      if (more > 0) {
+        text.push(`\n…and ${more} more: ${searchUrl}`);
+        html.push(`<p style="margin:0 0 8px"><a href="${esc(searchUrl)}" style="color:#0f6f6c">See ${more} more for this search</a></p>`);
+      }
+      text.push(`\nStop alerts for this search: ${unsubscribeFor(sec.search.id)}`);
+      html.push(`<p style="margin:0 0 8px;font-size:13px"><a href="${esc(unsubscribeFor(sec.search.id))}" style="color:#5a6c74">Stop alerts for this search</a></p>`);
+    }
+    const footer = `Availability is what the property last told us, on the date shown. Always confirm with the property before you sign.\n\nManage your alerts: ${siteUrl}/account/searches\nStop all FindIt alerts: ${unsubscribeAll}`;
+    return {
+      subject,
+      text: `Hi ${name},\n\nHere's what changed for your saved searches on FindIt.\n${text.join("\n")}\n\n${footer}`,
+      html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#26404b;line-height:1.5">
+<p>Hi ${esc(name)},</p><p>Here's what changed for your saved searches on FindIt.</p>${html.join("\n")}
+<p style="margin-top:28px;font-size:13px;color:#5a6c74">Availability is what the property last told us, on the date shown. Always confirm with the property before you sign.</p>
+<p style="font-size:13px;color:#5a6c74"><a href="${esc(siteUrl)}/account/searches" style="color:#5a6c74">Manage your alerts</a> · <a href="${esc(unsubscribeAll)}" style="color:#5a6c74">Stop all FindIt alerts</a></p></div>`,
+      // One-click unsubscribe (RFC 8058), which Gmail and Yahoo expect from senders of regular email.
+      headers: { "List-Unsubscribe": `<${oneClick}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+    };
+  },
   // Sent to the FindIt team; replying goes to the person who wrote.
   contact: ({ name, email, topic, message }) => ({
     subject: `FindIt enquiry (${topic}) from ${name}`,

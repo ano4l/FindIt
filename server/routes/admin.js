@@ -11,7 +11,7 @@ import { AVAILABILITY, STALE_DAYS } from "../../shared/catalog.js";
 const MAX_UPLOAD = 4 * 1024 * 1024;
 
 export default function adminRoutes(app, ctx) {
-  const { db, storage, emailOn, needStaff, audit } = ctx;
+  const { db, storage, emailOn, needStaff, audit, listingChanged } = ctx;
 
   const slug = (s, fallback) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || fallback;
   const uniqueId = async (table, name, fallback) => {
@@ -45,8 +45,10 @@ export default function adminRoutes(app, ctx) {
   const statusRoute = (path, table, targetType) => app.post(path, needStaff, async (req, res) => {
     const status = req.body.status;
     if (!["published", "hidden", "removed"].includes(status)) throw bad("Unknown status.");
+    const before = table === "properties" ? await db.get("select * from properties where id = ?", req.params.id) : null;
     const r = await db.run(`update ${table} set status = ?, updated_at = now(), updated_by = ? where id = ? and status != 'removed'`, status, req.user.id, req.params.id);
     if (!r.changes) throw notFound("Record not found.");
+    if (table === "properties") await listingChanged(before, await db.get("select * from properties where id = ?", req.params.id));
     // A removed locator can't be chosen again, so listings that pointed at it go back to "no locator".
     if (table === "locators" && status === "removed") await db.run("update properties set locator_id = null where locator_id = ?", req.params.id);
     await audit(req, status === "published" ? "published" : status === "hidden" ? "hid" : "removed", targetType, req.params.id);
@@ -96,6 +98,7 @@ export default function adminRoutes(app, ctx) {
     if (data.availability && data.availability !== "unknown") data.availability_checked_at = NOW;
     const id = await uniqueId("properties", data.name, "listing");
     await insertRow("properties", id, data, req.body.publish ? "published" : "hidden", req.user.id);
+    await listingChanged(null, await db.get("select * from properties where id = ?", id));
     await audit(req, "created", "property", id, data.name);
     res.status(201).json({ property: await staffProperty(id) });
   });
@@ -108,6 +111,7 @@ export default function adminRoutes(app, ctx) {
     if ("availability" in data || "availability_note" in data || req.body.confirmAvailability) data.availability_checked_at = NOW;
     if (Object.keys(data).length) {
       await updateRow("properties", req.params.id, data, req.user.id);
+      await listingChanged(existing, await db.get("select * from properties where id = ?", req.params.id));
       await audit(req, fields.length ? "edited" : "availability", "property", req.params.id, fields.length ? fieldNames(fields) : "Confirmed unchanged");
     }
     res.json({ property: await staffProperty(req.params.id) });
@@ -116,7 +120,7 @@ export default function adminRoutes(app, ctx) {
   app.post("/api/admin/properties/:id/availability", needStaff, async (req, res) => {
     const availability = clean(req.body.availability, 20);
     if (!(availability in AVAILABILITY)) throw bad("Choose an availability status.");
-    const existing = await db.get("select availability, availability_note from properties where id = ? and status != 'removed'", req.params.id);
+    const existing = await db.get("select * from properties where id = ? and status != 'removed'", req.params.id);
     if (!existing) throw notFound("Listing not found.");
     // Without a new note: keep the note when only confirming the same status, clear it when the status
     // changes (a note such as "Seven homes available now" would contradict "No current availability").
@@ -124,6 +128,7 @@ export default function adminRoutes(app, ctx) {
     await db.run(`update properties set availability = ?, availability_note = ?,
       availability_checked_at = now(), updated_at = now(), updated_by = ? where id = ? and status != 'removed'`,
       availability, note, req.user.id, req.params.id);
+    await listingChanged(existing, await db.get("select * from properties where id = ?", req.params.id));
     await audit(req, "availability", "property", req.params.id, AVAILABILITY[availability]);
     res.json({ property: await staffProperty(req.params.id) });
   });
