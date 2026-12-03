@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronDown, Minus } from "lucide-react";
 import { BENEFITS, PLANS, PLAN_CODES, benefitText } from "../shared/plans.js";
 import { isStaff } from "../shared/catalog.js";
 import { api } from "./api.js";
-import { Link, usePageTitle } from "./ui.jsx";
+import { Link, usePageRestored, usePageTitle } from "./ui.jsx";
 
 // The plans people can buy online, in the order the cards show them, and the ones arranged with staff.
 const SELF_SERVE = PLAN_CODES.filter((c) => PLANS[c].sale !== "contact");
@@ -54,6 +54,7 @@ export function PricingPage({ user, membership, billingOn, search }) {
   const params = new URLSearchParams(search);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  usePageRestored(() => setBusy(""));
   const choose = async (code) => {
     setBusy(code); setError("");
     const problem = code === "portal" ? await openBillingPortal() : await startCheckout(code);

@@ -4,7 +4,7 @@ import { AVAILABILITY, isStaff, money } from "../shared/catalog.js";
 import { BENEFITS, PLANS, benefitText } from "../shared/plans.js";
 import { openBillingPortal, perMonth, price, startCheckout } from "./pricing.jsx";
 import { api, formatDate } from "./api.js";
-import { Freshness, Link, go } from "./ui.jsx";
+import { Freshness, Link, go, usePageRestored } from "./ui.jsx";
 import { RecentSection, SearchesSection, ShortlistDetail, ShortlistsSection } from "./tools.jsx";
 import "./workspace.css";
 import "./account.css";
@@ -81,19 +81,21 @@ export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, o
   const [error, setError] = useState(broken ? "That link is incomplete. Open it again from the email, or request a new one here." : "");
   const [notice, setNotice] = useState("");
   const [needsConfirm, setNeedsConfirm] = useState("");
+  // Where they were heading (for example, on to pay for the plan they picked) stays in the address.
+  const withNext = (path) => `${path}${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 
   useEffect(() => {
     if (view !== "verify" || !token) return;
     api.verify(token)
       .then((r) => {
-        window.history.replaceState(null, "", "/signin");
+        window.history.replaceState(null, "", withNext("/signin"));
         setNotice(r?.firstAdmin
           ? "Your email is confirmed. This is the first account on FindIt, so it's the admin account. Sign in to open the staff console."
           : "Your email is confirmed. You can sign in now.");
         setView("signin");
       })
       // An expired or already-used link: offer a new one right here.
-      .catch((e) => { window.history.replaceState(null, "", "/resend-confirmation"); setError(e.message); setView("resend"); });
+      .catch((e) => { window.history.replaceState(null, "", withNext("/resend-confirmation")); setError(e.message); setView("resend"); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (next) => { setError(""); setNotice(""); setNeedsConfirm(""); setView(next); onMode?.(next); };
@@ -114,10 +116,10 @@ export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, o
       } else if (view === "forgot") {
         const r = await api.forgot(f.email); setNotice(r.message); setView("notice");
       } else if (view === "resend") {
-        const r = await api.resend(f.email); setNotice(r.message); setView("notice");
+        const r = await api.resend(f.email, next || undefined); setNotice(r.message); setView("notice");
       } else if (view === "reset") {
         await api.reset(token, f.password);
-        window.history.replaceState(null, "", "/signin");
+        window.history.replaceState(null, "", withNext("/signin"));
         setNotice("Password updated. Sign in with your new password."); setView("signin");
       }
     } catch (e) {
@@ -159,7 +161,7 @@ export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, o
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && view !== "notice" && <p className="form-ok" role="status">{notice}</p>}
           {needsConfirm && (
-          <button className="link-button" onClick={async () => { try { const r = await api.resend(needsConfirm); setError(""); setNotice(r.message); setNeedsConfirm(""); } catch (e) { setError(e.message); } }}>
+          <button className="link-button" onClick={async () => { try { const r = await api.resend(needsConfirm, next || undefined); setError(""); setNotice(r.message); setNeedsConfirm(""); } catch (e) { setError(e.message); } }}>
               Send a new confirmation link
             </button>
           )}
@@ -358,7 +360,7 @@ function useCheckoutReturn(params, onDone) {
   const [state, setState] = useState(sessionId ? { status: "checking" } : null);
   useEffect(() => {
     if (!sessionId) return undefined;
-    let live = true, tries = 0;
+    let live = true, tries = 0, timer;
     const check = async () => {
       try {
         const r = await api.billing.confirm(sessionId);
@@ -369,11 +371,19 @@ function useCheckoutReturn(params, onDone) {
           onDone();
           return;
         }
-        if (++tries < 5) setTimeout(check, 2000); else setState({ status: "slow" });
-      } catch (e) { if (live) setState({ status: "error", error: e.message }); }
+        // Not confirmed yet (some payments take a little while). After ten seconds say so, then keep
+        // checking quietly for a few minutes so the new plan appears here without a reload.
+        if (++tries === 5) { setState({ status: "slow" }); onDone(); }
+        if (tries < 40) timer = setTimeout(check, tries < 5 ? 2000 : 8000);
+      } catch (e) {
+        if (!live) return;
+        // This check failed, but the payment may have been recorded all the same: show the plan as it is now.
+        setState({ status: "error", error: e.message });
+        onDone();
+      }
     };
     check();
-    return () => { live = false; };
+    return () => { live = false; clearTimeout(timer); };
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
   return state;
 }
@@ -383,6 +393,7 @@ function MembershipSection({ user, membership, invoices, billingOn, params, onPl
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const returned = useCheckoutReturn(params, onPlanChange);
+  usePageRestored(() => setBusy(""));
   if (membership.error) return <p className="form-error" role="alert">We couldn’t load your plan. {membership.error}</p>;
   if (!m) return <p role="status">Loading your plan…</p>;
   const act = async (what) => {
@@ -395,6 +406,8 @@ function MembershipSection({ user, membership, invoices, billingOn, params, onPl
   // ?plan= is the plan someone picked (on the pricing page, or an upgrade prompt) before arriving here.
   const wanted = PLANS[params.get("plan")];
   const offer = wanted && wanted.code !== "free" && wanted.code !== m.plan && !paying && !isStaff(user.role) && !returned ? wanted : null;
+  // Someone already paying who picked a different plan: plans are switched in Stripe's billing page.
+  const switchTo = wanted && wanted.code !== "free" && wanted.code !== m.plan && paying && !isStaff(user.role) && !returned ? wanted : null;
   const teamTopic = `/contact?topic=${encodeURIComponent("Team or Enterprise plan")}`;
   return (
     <>
@@ -415,6 +428,20 @@ function MembershipSection({ user, membership, invoices, billingOn, params, onPl
             <p className="account-muted">{perMonth(offer.price)}, billed yearly. You’ll pay on Stripe’s secure checkout page and come straight back here.</p>
             <button className="button button-dark" onClick={() => act(offer.code)} disabled={!!busy} aria-busy={busy === offer.code}>{busy === offer.code ? "Opening checkout…" : "Continue to payment"} <ArrowRight size={15} /></button>
           </> : <p className="account-muted">Online payment starts at launch. Until then every feature is free to use.</p>}
+        </section>
+      )}
+
+      {switchTo && (
+        <section className="account-card plan-offer" aria-labelledby="switch-heading">
+          <span className="account-overline">You picked</span>
+          <h2 id="switch-heading">{switchTo.name} · {price(switchTo.price)}/year</h2>
+          {switchTo.sale === "contact" ? <>
+            <p className="account-muted">{switchTo.name} is arranged with our team. Tell us and we’ll move your membership over.</p>
+            <Link className="button button-dark" href={teamTopic}>Talk to us <ArrowRight size={15} /></Link>
+          </> : billingOn && m.hasBilling ? <>
+            <p className="account-muted">You already have a paid membership, so there’s nothing new to buy: choose {switchTo.name} on Stripe’s billing page. Moving up starts straight away and you pay the difference for the rest of the year.</p>
+            <button className="button button-dark" onClick={() => act("portal")} disabled={!!busy} aria-busy={busy === "portal"}>{busy === "portal" ? "Opening billing…" : "Switch in billing"} <ExternalLink size={13} /></button>
+          </> : <p className="account-muted">Contact us and we’ll change your plan for you.</p>}
         </section>
       )}
 
@@ -445,7 +472,7 @@ function MembershipSection({ user, membership, invoices, billingOn, params, onPl
           </tbody>
         </table>
       </div>
-      <p className="account-muted plan-footnote">Some of these features are still being built. Team and Enterprise plans are arranged with the FindIt team.</p>
+      <p className="account-muted plan-footnote">Team and Enterprise plans are arranged with the FindIt team.</p>
 
       {invoices.length > 0 && <>
         <h2 className="account-h2-gap">Payments</h2>

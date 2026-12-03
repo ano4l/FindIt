@@ -686,6 +686,7 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
 .staff-table tbody tr:last-child td:last-child { border-bottom-right-radius: 11px; }
 .row-flags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .flag { padding: 2px 8px; border-radius: var(--r-pill); background: #f8efd8; color: #7a5806; font-size: 12px; font-weight: 700; }
+.plain-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 /* The availability select inside a table row: same look as other fields, a little more compact. */
 .inline-select { width: 176px; height: 36px; padding: 0 34px 0 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: #fff var(--chevron) right 10px center / 14px 14px no-repeat; color: var(--ink); font: 14px "DM Sans", sans-serif; appearance: none; cursor: pointer; transition: border-color var(--fast); }
 .inline-select:hover { border-color: #b3c7c1; }
@@ -1329,4 +1330,50 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
   .prop-card, .locator-card, .card-photo, .main-nav, .gallery-nav, .save-button, .button, .staff-metrics button { transition: none; }
   .prop-card:hover, .locator-card:hover, .prop-card:hover .card-photo, .locator-card:hover .card-photo, .button:active, .save-button:active, .gallery-nav:hover, .gallery-nav:active, .staff-metrics button:hover { transform: none; }
   .gallery-thumbs { scroll-behavior: auto; }
+}
+
+/* ---------- Milestone 2 polish (kept last so these win over the responsive rules above) ---------- */
+/* Staff console: eleven tabs fit on a laptop; when they don't, the row scrolls with a soft shadow at
+   whichever edge still has tabs out of view. The account tabs get the same treatment. */
+.staff-tabs button { padding: 0 12px; }
+.staff-tabs, .account-page .account-tabs {
+  background: linear-gradient(90deg, #f4f6f3 40%, rgba(244, 246, 243, 0)) left / 36px 100% no-repeat local, linear-gradient(270deg, #f4f6f3 40%, rgba(244, 246, 243, 0)) right / 36px 100% no-repeat local,
+    linear-gradient(90deg, rgba(13, 41, 67, 0.16), rgba(13, 41, 67, 0)) left / 14px 100% no-repeat scroll, linear-gradient(270deg, rgba(13, 41, 67, 0.16), rgba(13, 41, 67, 0)) right / 14px 100% no-repeat scroll;
+}
+/* "What your plan includes": labels wrap instead of pushing the values off a phone screen. */
+.staff-table.plan-table :is(th, td) { white-space: normal; }
+
+@media (max-width: 900px) {
+  /* Listing pages have a Call / Schedule a tour bar fixed to the bottom: the assistant button sits above it. */
+  body:has(.mobile-contact) .ask-launcher { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 760px) {
+  /* Provider portal: the availability menu gets the full row so its text isn't cut off. */
+  .provider-listings .tool-actions { width: 100%; }
+  .provider-listings .inline-select { flex: 1 1 100%; width: 100%; }
+}
+@media (max-width: 560px) {
+  /* Search results: two tidy rows (count + List/Map, then Save search + Sort) instead of four. */
+  .results-bar:has(.view-toggle) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px var(--s-3); }
+  .results-bar:has(.view-toggle) .results-count { order: 0; }
+  .results-bar:has(.view-toggle) .view-toggle { order: 1; justify-self: end; }
+  .results-bar:has(.view-toggle) .save-search { order: 2; flex-basis: auto; margin: 0; }
+  .results-bar:has(.view-toggle) .save-search:has(.upgrade-prompt, .form-error) { grid-column: 1 / -1; }
+  .results-bar:has(.view-toggle) .sort-inline { order: 3; min-width: 0; margin-left: 0; justify-self: end; }
+  .results-bar:has(.view-toggle) .sort-inline > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .results-bar:has(.view-toggle) .sort-inline select { max-width: 100%; }
+  /* The assistant button is a little smaller on phones, so it covers less of the page. */
+  .ask-launcher { min-height: 44px; padding: 9px 15px; font-size: 14px; }
+}
+
+/* "Add to shortlist" on search result cards: a second round button under the bookmark, opening a small
+   dialog in the middle of the screen (the card would clip a drop-down). */
+.shortlist-picker.is-compact { position: absolute; top: 56px; right: 10px; z-index: 2; }
+.shortlist-picker.is-compact .shortlist-icon { position: static; display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer; }
+.shortlist-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: rgba(9, 27, 42, 0.45); }
+.shortlist-panel.is-dialog { position: static; width: min(380px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; }
+.shortlist-panel:focus { outline: none; }
+.shortlist-panel-what { margin: -6px 0 0; font-size: 14px; }
+@media (max-width: 760px) {
+  .shortlist-picker.is-compact { top: 62px; }
 }

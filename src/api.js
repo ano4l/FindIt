@@ -20,6 +20,9 @@ async function call(method, path, body, { raw } = {}) {
     e.status = res.status;
     e.code = data.code;
     e.data = data; // e.g. the limit and the plans that allow more, for "upgrade required"
+    // The session has ended (it expired, or the account was signed out somewhere else). The app listens
+    // for this and shows the visitor as signed out, whichever page noticed first.
+    if (res.status === 401 && data.code === "auth_required") window.dispatchEvent(new CustomEvent("findit:signed-out"));
     throw e;
   }
   return data;
@@ -42,7 +45,8 @@ export const api = {
   contact: (b) => call("POST", "/contact", b),
   logout: () => call("POST", "/auth/logout", {}),
   verify: (token) => call("POST", "/auth/verify", { token }),
-  resend: (email) => call("POST", "/auth/resend", { email }),
+  resend: (email, next) => call("POST", "/auth/resend", { email, next }),
+  confirmEmail: () => call("POST", "/account/confirm-email", {}),
   forgot: (email) => call("POST", "/auth/forgot", { email }),
   reset: (token, password) => call("POST", "/auth/reset", { token, password }),
 

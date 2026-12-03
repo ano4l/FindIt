@@ -4,11 +4,36 @@ import { AVAILABILITY, STALE_DAYS, bedsLabel, isStaff, isStale, money } from "..
 import { api, daysAgo } from "./api.js";
 
 /* ------------------------------------------------------------ Routing */
-export const pathNow = () => window.location.pathname;
+// The page's path without a trailing slash, so "/pricing/" is the same page as "/pricing".
+export const pathNow = () => window.location.pathname.replace(/\/+$/, "") || "/";
+// decodeURIComponent, but an address that isn't valid ("%E0%A4%A") gives null instead of an error.
+export const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
+// Moves to the part of the page named after the "#" in the address, once that part has been drawn.
+export function scrollToHash() {
+  const id = safeDecode(window.location.hash.slice(1));
+  if (!id) return;
+  let tries = 0;
+  const look = () => {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView();
+    else if (++tries < 20) setTimeout(look, 50);
+  };
+  look();
+}
 export function go(url, { replace = false, keepScroll = false } = {}) {
   window.history[replace ? "replaceState" : "pushState"]({}, "", url);
   window.dispatchEvent(new PopStateEvent("popstate"));
-  if (!keepScroll) window.scrollTo(0, 0);
+  if (keepScroll) return;
+  if (window.location.hash.length > 1) scrollToHash(); else window.scrollTo(0, 0);
+}
+// Coming back with the browser's Back button can bring a page back exactly as it was left, including a
+// button that still says "Opening…". `reset` clears that.
+export function usePageRestored(reset) {
+  useEffect(() => {
+    const onShow = (e) => { if (e.persisted) reset(); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }
 export function Link({ href, children, onClick, ...props }) {
   return (
@@ -148,6 +173,13 @@ export function UpgradePrompt({ error, onClose }) {
   );
 }
 
+// What a page shows while something loads and, if loading failed, the reason and a way to try again, so
+// a dropped connection never leaves "Loading…" on the screen for ever.
+export function Loading({ what, error = "", onRetry }) {
+  if (!error) return <p role="status">Loading {what}…</p>;
+  return <p className="form-error" role="alert">We couldn’t load {what}. {error}{onRetry && <> <button type="button" className="link-button" onClick={onRetry}>Try again</button></>}</p>;
+}
+
 // Sends an unexpected browser error to the server for the staff System tab (at most five a page load).
 let errorsSent = 0;
 export function reportError(error) {
@@ -156,7 +188,7 @@ export function reportError(error) {
     fetch("/api/client-errors", {
       method: "POST", keepalive: true, credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-Requested-With": "findit" },
-      body: JSON.stringify({ message: String(error?.message || error || "Unknown error").slice(0, 500), stack: String(error?.stack || "").slice(0, 4000), path: window.location.pathname }),
+      body: JSON.stringify({ message: String(error?.message || error || "Unknown error").slice(0, 500), stack: String(error?.stack || "").slice(0, 4000), path: window.location.pathname.replace(/^\/s\/[^/]+/, "/s/(link)") }),
     }).catch(() => {});
   } catch { /* reporting must never cause another error */ }
 }
@@ -169,6 +201,8 @@ export class ErrorBoundary extends React.Component {
   componentDidCatch(error) { console.error(error); reportError(error); }
   render() {
     if (!this.state.failed) return this.props.children;
+    // A part of a page (the map, say) can give its own message and keep the rest of the page working.
+    if (this.props.fallback !== undefined) return this.props.fallback;
     return (
       <main className="page-shell route-page">
         <div className="empty-state">

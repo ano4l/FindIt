@@ -1,6 +1,7 @@
 // A member's working tools: "Save this search", "Add to shortlist", the account sections for saved
 // searches, shortlists and recently viewed, and the public page a share link opens.
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDown, ArrowRight, ArrowUp, Bell, BellOff, Check, Copy, Link2, ListChecks, Lock, Plus, Search, Trash2, X } from "lucide-react";
 import { AVAILABILITY, money } from "../shared/catalog.js";
 import { api, daysAgo, formatDate } from "./api.js";
@@ -39,32 +40,42 @@ export function SaveSearchButton({ user, search }) {
 
 /* ------------------------------------------------- Add to shortlist */
 // A button that opens a small panel: tick the shortlists this listing belongs in, or start a new one.
-export function ShortlistButton({ user, property }) {
+// On a listing page it's a labelled button with the panel dropping down beneath it. With `compact` (on
+// search result cards) it's an icon button and the panel opens as a small dialog in the middle of the
+// screen, so it isn't clipped by the card.
+export function ShortlistButton({ user, property, compact = false }) {
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState("");
   const [name, setName] = useState("");
   const panel = useRef(null);
+  const opener = useRef(null);
+  // Closing puts the keyboard focus back on the button that opened the panel.
+  const close = () => { setOpen(false); opener.current?.focus(); };
   useEffect(() => {
     if (!open) return undefined;
+    let live = true;
     setError(null);
-    api.shortlists.list().then((r) => setLists(r.shortlists)).catch((e) => setError(e));
-    const close = (e) => { if (e.key === "Escape" || (e.type === "mousedown" && panel.current && !panel.current.contains(e.target))) setOpen(false); };
-    document.addEventListener("keydown", close); document.addEventListener("mousedown", close);
-    return () => { document.removeEventListener("keydown", close); document.removeEventListener("mousedown", close); };
+    api.shortlists.list().then((r) => live && setLists(r.shortlists)).catch((e) => live && setError(e));
+    panel.current?.focus();
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    const onDown = (e) => { if (panel.current && !panel.current.contains(e.target) && !opener.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener("keydown", onKey); document.addEventListener("mousedown", onDown);
+    return () => { live = false; document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
   }, [open]);
   const inList = (l) => l.propertyIds.includes(property.id);
   const toggle = async (l) => {
+    const was = inList(l);
+    const show = (inIt) => setLists((all) => all.map((x) => (x.id !== l.id ? x : { ...x, propertyIds: [...x.propertyIds.filter((p) => p !== property.id), ...(inIt ? [property.id] : [])] })));
     setBusy(String(l.id)); setError(null);
-    try {
-      if (inList(l)) await api.shortlists.removeItem(l.id, property.id); else await api.shortlists.saveItem(l.id, property.id, {});
-      setLists((all) => all.map((x) => (x.id !== l.id ? x : { ...x, propertyIds: inList(l) ? x.propertyIds.filter((p) => p !== property.id) : [...x.propertyIds, property.id] })));
-    } catch (e) { setError(e); } finally { setBusy(""); }
+    show(!was); // the tick moves at once, and goes back if the change is refused
+    try { if (was) await api.shortlists.removeItem(l.id, property.id); else await api.shortlists.saveItem(l.id, property.id, {}); }
+    catch (e) { show(was); setError(e); } finally { setBusy(""); }
   };
   const create = async (e) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || busy) return;
     setBusy("new"); setError(null);
     try {
       const { shortlist } = await api.shortlists.create(name.trim());
@@ -74,38 +85,50 @@ export function ShortlistButton({ user, property }) {
     } catch (err) { setError(err); } finally { setBusy(""); }
   };
   const count = lists ? lists.filter(inList).length : 0;
-  return (
-    <div className="shortlist-picker" ref={panel}>
-      <button className={`button save-wide${count ? " is-saved" : ""}`} onClick={() => (user ? setOpen((v) => !v) : signInFirst())} aria-expanded={open} aria-haspopup="true">
-        <ListChecks size={16} /> {count ? `In ${count} shortlist${count === 1 ? "" : "s"}` : "Add to shortlist"}
-      </button>
-      {open && (
-        <div className="shortlist-panel" role="dialog" aria-label="Add to a shortlist">
-          <div className="shortlist-panel-head"><strong>Add to a shortlist</strong><button className="icon-button" onClick={() => setOpen(false)} aria-label="Close"><X size={16} /></button></div>
-          {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} /> : <p className="form-error" role="alert">{error.message}</p>)}
-          {!lists && !error && <p role="status" className="account-muted">Loading your shortlists…</p>}
-          {lists && lists.length > 0 && (
-            <ul className="shortlist-choices">
-              {lists.map((l) => (
-                <li key={l.id}>
-                  <label>
-                    <input type="checkbox" checked={inList(l)} disabled={busy === String(l.id) || (l.locked && !inList(l))} onChange={() => toggle(l)} />
-                    <span>{l.name}</span><small>{l.propertyIds.length}</small>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          {lists && (
-            <form className="shortlist-new" onSubmit={create}>
-              <label className="visually-hidden" htmlFor={`new-shortlist-${property.id}`}>New shortlist name</label>
-              <input id={`new-shortlist-${property.id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={lists.length ? "New shortlist" : "Name your first shortlist"} />
-              <button className="button button-small button-dark" disabled={busy === "new" || !name.trim()}><Plus size={14} /> Create</button>
-            </form>
-          )}
-          <Link className="link-button" href="/account/shortlists">Manage shortlists <ArrowRight size={13} /></Link>
-        </div>
+  const label = count ? `In ${count} shortlist${count === 1 ? "" : "s"}` : "Add to shortlist";
+  const toggleOpen = () => (user ? setOpen((v) => !v) : signInFirst());
+  const body = (
+    <div className={`shortlist-panel${compact ? " is-dialog" : ""}`} role="dialog" aria-modal={compact || undefined} aria-label={`Add ${property.name} to a shortlist`} tabIndex={-1} ref={panel}>
+      <div className="shortlist-panel-head"><strong>Add to a shortlist</strong><button type="button" className="icon-button" onClick={close} aria-label="Close"><X size={16} /></button></div>
+      {compact && <p className="account-muted shortlist-panel-what">{property.name}</p>}
+      {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} /> : <p className="form-error" role="alert">{error.message}</p>)}
+      {!lists && !error && <p role="status" className="account-muted">Loading your shortlists…</p>}
+      {lists && lists.length > 0 && (
+        <ul className="shortlist-choices">
+          {lists.map((l) => (
+            <li key={l.id}>
+              <label>
+                <input type="checkbox" checked={inList(l)} disabled={busy === String(l.id) || (l.locked && !inList(l))} onChange={() => toggle(l)} />
+                <span>{l.name}</span><small>{l.propertyIds.length}<span className="visually-hidden"> listings</span></small>
+              </label>
+            </li>
+          ))}
+        </ul>
       )}
+      {lists && (
+        <form className="shortlist-new" onSubmit={create}>
+          <label className="visually-hidden" htmlFor={`new-shortlist-${property.id}`}>New shortlist name</label>
+          <input id={`new-shortlist-${property.id}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={lists.length ? "New shortlist" : "Name your first shortlist"} />
+          <button className="button button-small button-dark" disabled={busy === "new" || !name.trim()}><Plus size={14} /> Create</button>
+        </form>
+      )}
+      <Link className="link-button" href="/account/shortlists">Manage shortlists <ArrowRight size={13} /></Link>
+    </div>
+  );
+  return (
+    <div className={`shortlist-picker${compact ? " is-compact" : ""}`}>
+      {compact ? (
+        <button type="button" ref={opener} className={`save-button shortlist-icon${count ? " is-saved" : ""}`} onClick={toggleOpen} aria-expanded={open} aria-haspopup="dialog" aria-label={`${label}: ${property.name}`} title={label}>
+          <ListChecks size={17} />
+        </button>
+      ) : (
+        <button type="button" ref={opener} className={`button save-wide${count ? " is-saved" : ""}`} onClick={toggleOpen} aria-expanded={open} aria-haspopup="dialog">
+          <ListChecks size={16} /> {label}
+        </button>
+      )}
+      {/* The dialog is drawn at the end of the page, not inside the card: cards move on hover, which would
+          drag a fixed-position dialog along with them and clip it. */}
+      {open && (compact ? createPortal(<div className="shortlist-backdrop">{body}</div>, document.body) : body)}
     </div>
   );
 }
@@ -115,12 +138,20 @@ export function SearchesSection() {
   const [state, setState] = useState({ status: "loading", items: [] });
   const [error, setError] = useState(null);
   const [renaming, setRenaming] = useState(null);
+  const [confirmSent, setConfirmSent] = useState("");
   const load = () => api.searches.list().then((r) => setState({ status: "ready", items: r.searches, alerts: r.alerts })).catch((e) => setState({ status: "error", items: [], error: e.message }));
   useEffect(() => { load(); }, []);
-  // Turns a search's alerts on or off, or changes how often they come.
+  // Turns a search's alerts on or off, or changes how often they come. The switch moves at once; the
+  // list is then read again, which puts it back if the change was refused.
   const setAlerts = async (s, patch) => {
     setError(null);
-    try { await api.searches.update(s.id, patch); load(); } catch (e) { setError(e); }
+    setState((st) => ({ ...st, items: st.items.map((x) => (x.id === s.id ? { ...x, ...patch } : x)) }));
+    try { await api.searches.update(s.id, patch); } catch (e) { setError(e); }
+    load();
+  };
+  const sendConfirm = async () => {
+    setError(null);
+    try { setConfirmSent((await api.confirmEmail()).message); } catch (e) { setError(e); }
   };
   const pauseAll = async (paused) => {
     setError(null);
@@ -137,7 +168,7 @@ export function SearchesSection() {
     try { await api.searches.update(s.id, { name }); setRenaming(null); load(); } catch (err) { setError(err); }
   };
   if (state.status === "loading") return <p role="status">Loading your saved searches…</p>;
-  if (state.status === "error") return <p className="form-error" role="alert">We couldn’t load your saved searches. {state.error}</p>;
+  if (state.status === "error") return <p className="form-error" role="alert">We couldn’t load your saved searches. {state.error} <button type="button" className="link-button" onClick={() => { setState({ status: "loading", items: [] }); load(); }}>Try again</button></p>;
   return (
     <>
       <div className="tool-intro">
@@ -145,6 +176,11 @@ export function SearchesSection() {
         <p className="account-muted">Use “Save this search” on the Apartments page to keep a search and come back to it in one click. Turn on alerts to get an email when a new or newly available listing matches, or when a price drops.</p>
       </div>
       {state.alerts && !state.alerts.emailOn && <p className="plan-status is-warn">Alert emails start once FindIt’s email is switched on. You can set alerts up now.</p>}
+      {state.alerts?.emailOn && state.alerts.emailProven === false && state.items.length > 0 && (
+        <p className="plan-status is-warn" role="status">
+          {confirmSent || <>Alert emails only go to an address that has been confirmed, and yours hasn’t been yet. <button type="button" className="link-button" onClick={sendConfirm}>Email me a confirmation link</button></>}
+        </p>
+      )}
       {state.alerts && state.items.some((s) => s.alertsOn) && (
         <div className={`alerts-bar${state.alerts.paused ? " is-paused" : ""}`}>
           <Bell size={16} aria-hidden="true" />
@@ -245,14 +281,17 @@ export function ShortlistsSection() {
   const [state, setState] = useState({ status: "loading", items: [] });
   const [error, setError] = useState(null);
   const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
   const load = () => api.shortlists.list().then((r) => setState({ status: "ready", items: r.shortlists })).catch((e) => setState({ status: "error", items: [], error: e.message }));
   useEffect(() => { load(); }, []);
   const create = async (e) => {
-    e.preventDefault(); setError(null);
-    try { const { shortlist } = await api.shortlists.create(name.trim()); setName(""); go(`/account/shortlists/${shortlist.id}`); } catch (err) { setError(err); }
+    e.preventDefault();
+    if (busy || !name.trim()) return; // a second press while the first is on its way would make two
+    setBusy(true); setError(null);
+    try { const { shortlist } = await api.shortlists.create(name.trim()); setName(""); go(`/account/shortlists/${shortlist.id}`); } catch (err) { setError(err); setBusy(false); }
   };
   if (state.status === "loading") return <p role="status">Loading your shortlists…</p>;
-  if (state.status === "error") return <p className="form-error" role="alert">We couldn’t load your shortlists. {state.error}</p>;
+  if (state.status === "error") return <p className="form-error" role="alert">We couldn’t load your shortlists. {state.error} <button type="button" className="link-button" onClick={() => { setState({ status: "loading", items: [] }); load(); }}>Try again</button></p>;
   return (
     <>
       <div className="tool-intro">
@@ -262,7 +301,7 @@ export function ShortlistsSection() {
       <form className="shortlist-new wide" onSubmit={create}>
         <label className="visually-hidden" htmlFor="new-shortlist">New shortlist name</label>
         <input id="new-shortlist" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Name a new shortlist, e.g. “The Garcia family”" />
-        <button className="button button-dark" disabled={!name.trim()}><Plus size={15} /> Create shortlist</button>
+        <button className="button button-dark" disabled={!name.trim() || busy} aria-busy={busy}><Plus size={15} /> {busy ? "Creating…" : "Create shortlist"}</button>
       </form>
       {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} onClose={() => setError(null)} /> : <p className="form-error" role="alert">{error.message}</p>)}
       {state.items.length === 0 ? (
@@ -289,7 +328,8 @@ function NoteFields({ item, onSave, disabled }) {
   const [privateNote, setPrivate] = useState(item.privateNote);
   const [sharedNote, setShared] = useState(item.sharedNote);
   const [saved, setSaved] = useState(false);
-  const changed = privateNote !== item.privateNote || sharedNote !== item.sharedNote;
+  // Notes are stored without spaces at either end, so those don't count as a change still to be saved.
+  const changed = privateNote.trim() !== (item.privateNote || "").trim() || sharedNote.trim() !== (item.sharedNote || "").trim();
   const save = async () => { if (await onSave({ privateNote, sharedNote })) { setSaved(true); setTimeout(() => setSaved(false), 2500); } };
   return (
     <div className="note-fields">
@@ -306,9 +346,12 @@ function ShareLinks({ shortlistId, links, locked, onChange }) {
   const [made, setMade] = useState(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
   const create = async (e) => {
-    e.preventDefault(); setError(null); setCopied(false);
-    try { const r = await api.shortlists.share(shortlistId, { days: Number(days), includeNotes }); setMade(r.url); onChange(); } catch (err) { setError(err); }
+    e.preventDefault();
+    if (busy) return; // each link can only be shown once, so a double press mustn't make a second one
+    setBusy(true); setError(null); setCopied(false);
+    try { const r = await api.shortlists.share(shortlistId, { days: Number(days), includeNotes }); setMade(r.url); onChange(); } catch (err) { setError(err); } finally { setBusy(false); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(made); setCopied(true); } catch { setCopied(false); } };
   const revoke = async (l) => {
@@ -330,7 +373,7 @@ function ShareLinks({ shortlistId, links, locked, onChange }) {
         <form className="share-form" onSubmit={create}>
           <label>Link works for<select value={days} onChange={(e) => setDays(e.target.value)}><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label>
           <label className="check-label"><input type="checkbox" checked={includeNotes} onChange={(e) => setIncludeNotes(e.target.checked)} /> Include my notes to share</label>
-          <button className="button">Create link</button>
+          <button className="button" disabled={busy} aria-busy={busy}>{busy ? "Creating…" : "Create link"}</button>
         </form>
       )}
       {error && (error.code === "upgrade_required" ? <UpgradePrompt error={error} onClose={() => setError(null)} /> : <p className="form-error" role="alert">{error.message}</p>)}

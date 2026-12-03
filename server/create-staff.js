@@ -3,8 +3,7 @@
 // --admin makes it an admin (use this to get back into a site whose admin login is lost). The first
 // staff account on a site is always an admin, and an existing admin is never turned back into staff.
 // Uses DATABASE_URL (Supabase) from the environment or .env when set, otherwise the local PGlite database.
-import { migrate } from "./db.js";
-import { openScriptDb } from "./cli.js";
+import { openScriptDb, needCurrentSchema } from "./cli.js";
 import { hashPassword } from "./security.js";
 
 const args = process.argv.slice(2);
@@ -15,7 +14,7 @@ if (!email || !password || password.length < 12) {
   process.exit(1);
 }
 const db = await openScriptDb();
-await migrate(db);
+await needCurrentSchema(db);
 const e = email.toLowerCase();
 const u = await db.get("select id, role from users where email = ?", e);
 const hasAdmin = !!(await db.get("select 1 as found from users where role = 'admin' limit 1"));

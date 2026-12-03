@@ -39,10 +39,14 @@ export default function alertRoutes(app, ctx) {
     res.json({ search: search ? { name: search.name, alertsOn: !!search.alerts_on } : null, paused: !!user?.alerts_paused, exists: !!user });
   });
 
-  // Pause or resume every alert for the signed-in member.
+  // Pause or resume every alert for the signed-in member. Resuming starts from now: what changed while
+  // alerts were paused isn't sent as one big catch-up email.
   app.patch("/api/account/alerts", needUser, async (req, res) => {
-    await db.run("update users set alerts_paused = ? where id = ?", !!req.body.paused, req.user.id);
-    res.json({ paused: !!req.body.paused });
+    const paused = !!req.body.paused;
+    const was = await db.get("select alerts_paused from users where id = ?", req.user.id);
+    await db.run("update users set alerts_paused = ? where id = ?", paused, req.user.id);
+    if (was?.alerts_paused && !paused) await db.run("update saved_searches set last_alert_check_at = now() where user_id = ? and alerts_on", req.user.id);
+    res.json({ paused });
   });
 
   // Daily (and, on Vercel Pro, hourly with ?frequency=instant). Skipped while email is off, without
@@ -50,7 +54,8 @@ export default function alertRoutes(app, ctx) {
   app.get("/api/cron/alerts", needCron, async (req, res) => {
     const frequency = req.query.frequency === "instant" ? "instant" : "daily";
     if (!emailOn()) return res.json({ ok: true, skipped: "Email is switched off, so no alerts were sent." });
-    const result = await trackJob(db, `alerts-${frequency}`, () => runAlerts(db, { entitlements, siteUrl: origin(req), frequency }));
+    // One alerts run at a time: a second one started while the first is still going is skipped.
+    const result = await trackJob(db, `alerts-${frequency}`, () => runAlerts(db, { entitlements, siteUrl: origin(req), frequency }), { alone: "alerts-" });
     res.json({ ok: true, ...result });
   });
 }

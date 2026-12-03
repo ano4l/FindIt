@@ -2,7 +2,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { startApp } from "./test-helpers.js";
-import { unsubscribeToken, readUnsubscribeToken } from "./alerts.js";
+import { unsubscribeToken, readUnsubscribeToken, runAlerts as runAlertsJob } from "./alerts.js";
+import { createEntitlements } from "./entitlements.js";
 import { emails } from "./emails.js";
 
 let t, url; // url: an app with plan limits on, as once payments are live
@@ -49,11 +50,18 @@ test("listing events: published, available again and price drops are recorded; o
   await s("PUT", `/api/admin/properties/${hidden.id}`, { floorPlans: [plan(2, 1500)] });
   await s("PUT", `/api/admin/properties/${hidden.id}`, { floorPlans: [plan(2, 1600)] }); // a rise isn't news
   assert.deepEqual(await kinds(hidden.id), ["new", "availability", "price_drop"]);
-  assert.deepEqual(JSON.parse((await t.db.get("select detail from listing_events where property_id = ? and kind = 'price_drop'", hidden.id)).detail), { from: 1700, to: 1500 });
-  // Hidden and published again soon after isn't "new" a second time.
+  assert.deepEqual(JSON.parse((await t.db.get("select detail from listing_events where property_id = ? and kind = 'price_drop'", hidden.id)).detail),
+    { drops: [{ name: "P2", beds: 2, from: 1700, to: 1500 }] });
+  // Hidden before any alert run has looked at it: nothing was announced, so publishing it again is news.
+  await s("POST", `/api/admin/properties/${hidden.id}/status`, { status: "hidden" });
+  assert.deepEqual(await kinds(hidden.id), []);
+  await s("POST", `/api/admin/properties/${hidden.id}/status`, { status: "published" });
+  assert.deepEqual(await kinds(hidden.id), ["new"]);
+  // Once a run has looked at it, hiding it and publishing it again soon after isn't "new" a second time.
+  await runAlerts();
   await s("POST", `/api/admin/properties/${hidden.id}/status`, { status: "hidden" });
   await s("POST", `/api/admin/properties/${hidden.id}/status`, { status: "published" });
-  assert.equal((await kinds(hidden.id)).filter((k) => k === "new").length, 1);
+  assert.deepEqual(await kinds(hidden.id), ["new"]);
 });
 
 test("the alerts job: one digest per member, matching listings only, never twice, with unsubscribe links", async () => {
@@ -83,7 +91,7 @@ test("the alerts job: one digest per member, matching listings only, never twice
   await runAlerts();
   mail = await digests(email);
   assert.equal(mail.length, 2);
-  assert.match(mail[1].body, /Price drop: now from \$1,550 \(was \$1,700\)/);
+  assert.match(mail[1].body, /Price drop: 2 bd now from \$1,550 \(was \$1,700\)/);
   assert.ok(await t.db.get("select 1 as found from alert_deliveries where saved_search_id = ?", search.id));
   assert.ok((await t.db.get("select ok, result from job_runs where job = 'alerts-daily' order by id desc limit 1")).ok);
 });
@@ -169,4 +177,112 @@ test("the digest email: capped at ten listings, HTML escaped, one-click unsubscr
   assert.match(mail.text, /and 2 more: https:\/\/findit\.example\/apartments\?q=midtown/);
   assert.ok(!mail.html.includes("<script>") && mail.html.includes("&lt;script&gt;"));
   assert.deepEqual(mail.headers, { "List-Unsubscribe": "<https://findit.example/api/email/unsubscribe?token=all>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+});
+
+test("alerts say only what is still true, and only about homes the search is for", async () => {
+  const s = await t.staff(url);
+  const two = "two-bed@example.com", studio = "studio@example.com";
+  await alertMember(two, "beds=2&q=midtown");
+  await alertMember(studio, "beds=0&q=midtown");
+  const home = await newListing(s, { neighborhood: "Midtown", zip: "77002", floorPlans: [plan(0, 1000), plan(2, 1700)] });
+  await runAlerts();
+  assert.equal((await digests(two)).length, 1, "both hear about the new listing");
+  assert.equal((await digests(studio)).length, 1);
+
+  // The two-bedroom gets cheaper while the studio stays the cheapest home in the building.
+  await s("PUT", `/api/admin/properties/${home.id}`, { floorPlans: [plan(0, 1000), plan(2, 1600)] });
+  await runAlerts();
+  assert.match((await digests(two))[1].body, /Price drop: 2 bd now from \$1,600 \(was \$1,700\)/);
+  assert.equal((await digests(studio)).length, 1, "a search for studios isn't told about the two-bedroom");
+
+  // A price typed wrongly and corrected before the next run is not a price drop.
+  await s("PUT", `/api/admin/properties/${home.id}`, { floorPlans: [plan(0, 1000), plan(2, 160)] }).then((r) => assert.equal(r.status, 200, JSON.stringify(r.body)));
+  await s("PUT", `/api/admin/properties/${home.id}`, { floorPlans: [plan(0, 1000), plan(2, 1600)] });
+  // Availability that came and went again isn't news either.
+  await s("POST", `/api/admin/properties/${home.id}/availability`, { availability: "waitlist" });
+  await s("POST", `/api/admin/properties/${home.id}/availability`, { availability: "available" });
+  await s("POST", `/api/admin/properties/${home.id}/availability`, { availability: "waitlist" });
+  const r = await runAlerts();
+  assert.equal(r.emails, 0, JSON.stringify(r));
+  assert.equal((await digests(two)).length, 2);
+  // Those changes have been looked at, so they don't come back on a later run.
+  await s("POST", `/api/admin/properties/${home.id}/availability`, { availability: "available" });
+  await runAlerts();
+  const last = (await digests(two)).at(-1).body;
+  assert.ok(last.includes("Now available") && !last.includes("Price drop"), last);
+});
+
+test("alerts start from when they were switched on or resumed, and only go to proven addresses", async () => {
+  const s = await t.staff(url);
+  // A search saved a while ago, with alerts off: switching them on doesn't send what already happened.
+  const late = await t.member("late@example.com", url);
+  await t.db.run("insert into plan_grants (user_id, plan) values (?, 'starter')", late.id);
+  const search = (await late("POST", "/api/saved-searches", { query: "q=river+oaks" })).body.search;
+  await newListing(s, { neighborhood: "River Oaks", zip: "77019" });
+  await late("PATCH", `/api/saved-searches/${search.id}`, { alertsOn: true });
+  assert.equal((await runAlerts()).emails, 0);
+  // Nor does resuming after a pause send what changed while paused.
+  await late("PATCH", "/api/account/alerts", { paused: true });
+  await newListing(s, { neighborhood: "River Oaks", zip: "77019" });
+  await late("PATCH", "/api/account/alerts", { paused: false });
+  assert.equal((await runAlerts()).emails, 0);
+  await newListing(s, { neighborhood: "River Oaks", zip: "77019" });
+  assert.equal((await runAlerts()).emails, 1);
+  assert.equal((await digests("late@example.com")).length, 1);
+
+  // An address nobody has proved they own (an account made while email was off) is never emailed.
+  await t.db.run("update users set email_proven = false where id = ?", late.id);
+  assert.equal((await late("GET", "/api/saved-searches")).body.alerts.emailProven, false);
+  await newListing(s, { neighborhood: "River Oaks", zip: "77019" });
+  assert.equal((await runAlerts()).emails, 0);
+  assert.equal((await digests("late@example.com")).length, 1);
+  // Once proved, they hear about what they missed.
+  await t.db.run("update users set email_proven = true where id = ?", late.id);
+  assert.equal((await runAlerts()).emails, 1);
+});
+
+test("the alerts job never sends twice: one run at a time, a failed send is retried, and it stops in time", async () => {
+  const s = await t.staff(url);
+  const email = "careful@example.com";
+  const { search } = await alertMember(email, "q=eado");
+  await newListing(s, { neighborhood: "EaDo", zip: "77003" });
+
+  // Another run is still going: this one steps aside and changes nothing.
+  const going = await t.db.get("insert into job_runs (job) values ('alerts-instant') returning id");
+  const skipped = await runAlerts();
+  assert.match(skipped.skipped, /still in progress/);
+  assert.equal((await digests(email)).length, 0);
+  await t.db.run("update job_runs set finished_at = now(), ok = true where id = ?", going.id);
+
+  // Out of time before it starts: nobody is emailed, and nobody is marked as checked.
+  const entitlements = createEntitlements(t.db, { limitsOn: () => true });
+  const late = await runAlertsJob(t.db, { entitlements, siteUrl: url, budgetMs: -1 });
+  assert.equal(late.emails, 0);
+  assert.ok(late.notReached >= 1);
+
+  // The email provider fails: the member's changes are handed back, so the next run sends them, once.
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  let failing = true;
+  process.env.RESEND_API_KEY = "re_test_key";
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input, init);
+    sent.push({ key: init.headers["Idempotency-Key"], body: JSON.parse(init.body) });
+    return failing ? new Response("down", { status: 500 }) : new Response("{}", { status: 200 });
+  };
+  try {
+    const failed = await runAlerts();
+    assert.equal(failed.emails, 0);
+    assert.equal(failed.failed, 1);
+    assert.equal((await t.db.get("select count(*)::int as n from alert_deliveries where saved_search_id = ?", search.id)).n, 0, "nothing is recorded as sent");
+    failing = false;
+    assert.equal((await runAlerts()).emails, 1);
+    assert.equal((await runAlerts()).emails, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.RESEND_API_KEY;
+  }
+  const mine = sent.filter((m) => m.body.to[0] === email);
+  assert.equal(mine.length, 2, "one failed attempt and one that went through");
+  assert.ok(mine[0].key && mine[0].key === mine[1].key, "the retry carries the same key, so the provider can drop a duplicate");
 });

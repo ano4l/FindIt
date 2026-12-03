@@ -6,8 +6,7 @@
 //   pnpm grant-plan someone@example.com none                          (ends their current grants)
 //
 // Uses DATABASE_URL (Supabase) from the environment or .env when set, otherwise the local PGlite database.
-import { migrate } from "./db.js";
-import { openScriptDb } from "./cli.js";
+import { openScriptDb, needCurrentSchema } from "./cli.js";
 import { PLANS, PLAN_CODES, planName } from "../shared/plans.js";
 
 const [email, code, daysArg, reason = ""] = process.argv.slice(2);
@@ -20,7 +19,7 @@ const days = daysArg ? Number(daysArg) : null;
 if (days !== null && !(Number.isInteger(days) && days > 0 && days <= 3660)) usage();
 
 const db = await openScriptDb();
-await migrate(db);
+await needCurrentSchema(db);
 const u = await db.get("select id, email from users where email = ?", email.toLowerCase());
 if (!u) {
   console.error(`No account uses ${email}. They need to sign up first.`);

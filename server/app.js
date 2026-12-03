@@ -10,7 +10,6 @@ import { createStorage } from "./storage.js";
 import { createEntitlements } from "./entitlements.js";
 import { createBilling } from "./billing.js";
 import { createStore } from "./store.js";
-import { propertyOut } from "./listings.js";
 import { HttpError, clean, notFound } from "./http.js";
 import { isStaff } from "../shared/catalog.js";
 import authRoutes from "./routes/auth.js";
@@ -128,7 +127,6 @@ export function createApp(db, {
     audit: (req, action, targetType, targetId, detail = "") =>
       db.run("insert into audit_log (user_id, action, target_type, target_id, detail) values (?,?,?,?,?)",
         req.user?.id ?? null, action, targetType, String(targetId), clean(detail, 300)),
-    publishedProperties: async () => (await db.all("select * from properties where status = 'published'")).map(propertyOut),
     // A signed-in member opened a listing: remember it for "Recently viewed" (the latest 50 are kept).
     recordView: async (userId, propertyId) => {
       await db.run(`insert into recent_views (user_id, property_id) values (?, ?)
@@ -138,7 +136,8 @@ export function createApp(db, {
     },
     publishedLocatorIds: async () => new Set((await db.all("select id from locators where status = 'published'")).map((r) => r.id)),
     // Drops staff-only fields, and the linked locator unless that profile is public too.
-    publicProperty: (p, locators) => { const { status, ...rest } = p; return { ...rest, locatorId: locators.has(p.locatorId) ? p.locatorId : "" }; },
+    // Also drops the map position, which only the (plan-gated) map view returns.
+    publicProperty: (p, locators) => { const { status, location, ...rest } = p; return { ...rest, locatorId: locators.has(p.locatorId) ? p.locatorId : "" }; },
   };
 
   app.use((req, res, next) => {

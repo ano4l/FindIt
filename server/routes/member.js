@@ -2,13 +2,12 @@
 import { HttpError, notFound } from "../http.js";
 import { propertyOut, locatorOut } from "../listings.js";
 import { verifyPassword } from "../security.js";
-import { PAID_STATUSES } from "../entitlements.js";
 import { stripeCall } from "../billing.js";
 import { isStaff } from "../../shared/catalog.js";
 import { userOut } from "./auth.js";
 
 export default function memberRoutes(app, ctx) {
-  const { db, needUser, entitlements, publishedLocatorIds, publicProperty, limit, stripe, setCookie } = ctx;
+  const { db, needUser, entitlements, publishedLocatorIds, publicProperty, limit, stripe, billing, setCookie } = ctx;
 
   // The account page: who you are, your plan, what it includes, how much of it you're using, and receipts.
   app.get("/api/account", needUser, async (req, res) => {
@@ -27,11 +26,13 @@ export default function memberRoutes(app, ctx) {
   app.post("/api/account/delete", limit({ name: "account-delete", windowMs: 15 * 60000, max: 10 }), needUser, async (req, res) => {
     if (!verifyPassword(String(req.body.password ?? ""), req.user.password_hash)) throw new HttpError(401, "That password isn't right.", "bad_credentials");
     if (isStaff(req.user.role)) throw new HttpError(403, "Staff and admin accounts can't be deleted from here. Ask another admin to remove the account.", "staff_account");
-    const paid = await db.all(`select id from subscriptions where user_id = ? and status in (${PAID_STATUSES.map(() => "?").join(",")})`, req.user.id, ...PAID_STATUSES);
+    // Every subscription that hasn't ended for good, including ones that are paused or waiting on a payment.
+    const paid = await db.all("select id from subscriptions where user_id = ? and status not in ('canceled', 'incomplete_expired')", req.user.id);
     if (paid.length) {
       const client = await stripe();
       if (!client) throw new HttpError(503, "We can't cancel your membership right now. Please contact us and we'll delete your account.", "billing_off");
-      for (const s of paid) await stripeCall(() => client.subscriptions.cancel(s.id));
+      // One that Stripe says has already ended (or doesn't have) counts as cancelled.
+      for (const s of paid) await stripeCall(() => billing.cancelSubscription(client, s.id));
     }
     await db.run("delete from users where id = ?", req.user.id);
     await db.run("insert into audit_log (user_id, action, target_type, target_id, detail) values (null, 'deleted account', 'account', ?, ?)",
@@ -54,8 +55,7 @@ export default function memberRoutes(app, ctx) {
       if (!r) throw notFound(missing);
       // Saving something already saved is harmless and never counts against the plan.
       if (!(await db.get(`select 1 as found from ${favTable} where user_id = ? and ${col} = ?`, req.user.id, r.id))) {
-        await entitlements.checkRoom(req.user, "favourites");
-        await db.run(`insert into ${favTable} (user_id, ${col}) values (?,?) on conflict do nothing`, req.user.id, r.id);
+        await entitlements.withRoom(req.user, "favourites", (tx) => tx.run(`insert into ${favTable} (user_id, ${col}) values (?,?) on conflict do nothing`, req.user.id, r.id));
       }
       res.json({ ok: true });
     });

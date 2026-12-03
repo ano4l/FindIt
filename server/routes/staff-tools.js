@@ -1,7 +1,8 @@
 // Staff tools added in Milestone 2: members (plans, suspension, roles), business totals for admins,
 // listing quality checks with bulk actions, report notes and the system health panel.
 import { HttpError, bad, notFound, clean } from "../http.js";
-import { currentPlan, subscriptionOut, PAID_STATUSES } from "../entitlements.js";
+import { hashToken } from "../security.js";
+import { currentPlan, subscriptionOut, PAID_STATUSES, PAID_SQL } from "../entitlements.js";
 import { PLANS, PLAN_CODES, planName, planRank } from "../../shared/plans.js";
 import { STALE_DAYS, isStaff } from "../../shared/catalog.js";
 import { propertyOut } from "../listings.js";
@@ -10,7 +11,7 @@ import { estimateCents, MODEL as ASSISTANT_MODEL } from "../assistant.js";
 
 // "100 block of Yale Street, Suite 2" and "100 Yale St" both become "100 yale st".
 const STREET_WORDS = { street: "st", avenue: "ave", road: "rd", boulevard: "blvd", drive: "dr", lane: "ln", parkway: "pkwy", court: "ct", place: "pl", freeway: "fwy", north: "n", south: "s", east: "e", west: "w" };
-export const normalAddress = (a) => String(a || "").toLowerCase().replace(/block of/g, " ").replace(/(suite|ste|unit|apt|#).*$/, " ")
+export const normalAddress = (a) => String(a || "").toLowerCase().replace(/block of/g, " ").replace(/(\b(suite|ste|unit|apt)\b|#).*$/, " ")
   .replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean).map((w) => STREET_WORDS[w] || w).join(" ");
 const normalName = (n) => String(n || "").toLowerCase().replace(/\b(the|apartments?|apts?|homes|residences|lofts?)\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -18,19 +19,22 @@ const monthStart = () => { const d = new Date(); return new Date(Date.UTC(d.getU
 const yearStart = () => new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1)).toISOString();
 
 export default function staffToolRoutes(app, ctx) {
-  const { db, needStaff, audit, emailOn, billingOn, storage } = ctx;
+  const { db, needStaff, audit, emailOn, billingOn, storage, entitlements, cookies, COOKIE } = ctx;
   const needAdmin = (req, _res, next) => next(req.user?.role === "admin" ? undefined : new HttpError(403, "Only admins can do this.", "admin_only"));
   const idParam = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw notFound("Not found."); return n; };
   const member = async (id) => { const u = await db.get("select * from users where id = ?", idParam(id)); if (!u) throw notFound("Member not found."); return u; };
 
   /* ------------------------------------------------------------ Members */
-  const memberOut = async (u) => {
+  // `viewer` is the staff member looking: only admins see the link to the member's Stripe customer.
+  const memberOut = async (u, viewer) => {
     const plan = await currentPlan(db, u.id);
     const latest = await db.get("select * from subscriptions where user_id = ? order by updated_at desc limit 1", u.id);
     return {
       id: u.id, name: u.name, email: u.email, role: u.role, status: u.status, emailVerified: !!u.email_verified,
+      // False for accounts made while email was off (or confirmed without a link): nobody has proved the address.
+      emailProven: !!u.email_proven,
       createdAt: u.created_at, lastLoginAt: u.last_login_at, plan: plan.code, planName: planName(plan.code), planSource: plan.source,
-      planExpiresAt: plan.expiresAt, subscription: subscriptionOut(latest), stripeCustomerId: u.stripe_customer_id || null,
+      planExpiresAt: plan.expiresAt, subscription: subscriptionOut(latest), stripeCustomerId: viewer?.role === "admin" ? u.stripe_customer_id || null : null,
       usage: { favourites: u.favourites ?? null, savedSearches: u.searches ?? null, shortlists: u.shortlists ?? null },
     };
   };
@@ -39,26 +43,28 @@ export default function staffToolRoutes(app, ctx) {
     const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
     const like = `%${q}%`;
     const rows = await db.all(`select u.*,
-        ((select count(*) from property_favourites f where f.user_id = u.id) + (select count(*) from favourites f where f.user_id = u.id))::int as favourites,
+        ((select count(*) from property_favourites f join properties p on p.id = f.property_id where f.user_id = u.id and p.status = 'published')
+          + (select count(*) from favourites f join locators l on l.id = f.locator_id where f.user_id = u.id and l.status = 'published'))::int as favourites,
         (select count(*) from saved_searches s where s.user_id = u.id)::int as searches,
         (select count(*) from shortlists s where s.user_id = u.id)::int as shortlists
       from users u where (? = '' or lower(u.email) like ? or lower(u.name) like ?)
       order by u.created_at desc limit 51 offset ?`, q, like, like, (page - 1) * 50);
-    res.json({ members: await Promise.all(rows.slice(0, 50).map(memberOut)), page, more: rows.length > 50 });
+    const members = [];
+    for (const row of rows.slice(0, 50)) members.push(await memberOut(row, req.user));
+    res.json({ members, page, more: rows.length > 50 });
   });
 
   app.get("/api/admin/members/:id", needStaff, async (req, res) => {
-    const u = { ...(await member(req.params.id)), ...(await db.get(`select
-        ((select count(*) from property_favourites f where f.user_id = ?) + (select count(*) from favourites f where f.user_id = ?))::int as favourites,
-        (select count(*) from saved_searches s where s.user_id = ?)::int as searches,
-        (select count(*) from shortlists s where s.user_id = ?)::int as shortlists`, ...Array(4).fill(Number(req.params.id)))) };
+    const found = await member(req.params.id);
+    // The same counters the member's own account page uses.
+    const u = { ...found, favourites: await entitlements.usage("favourites", found.id), searches: await entitlements.usage("savedSearches", found.id), shortlists: await entitlements.usage("shortlists", found.id) };
     const grants = await db.all(`select g.*, a.name as granted_by_name from plan_grants g left join users a on a.id = g.granted_by
       where g.user_id = ? order by g.created_at desc`, u.id);
     const subs = await db.all("select * from subscriptions where user_id = ? order by created_at desc", u.id);
     const invoices = req.user.role === "admin" ? await db.all("select * from invoices where user_id = ? order by created_at desc limit 20", u.id) : [];
     const providers = await db.all("select p.id, p.name, p.status from providers p join provider_members m on m.provider_id = p.id where m.user_id = ?", u.id);
     res.json({
-      member: await memberOut(u),
+      member: await memberOut(u, req.user),
       grants: grants.map((g) => ({ id: g.id, plan: g.plan, planName: planName(g.plan), reason: g.reason, expiresAt: g.expires_at, createdAt: g.created_at,
         grantedBy: g.granted_by_name || "", revokedAt: g.revoked_at, active: !g.revoked_at && (!g.expires_at || g.expires_at > new Date().toISOString()) })),
       subscriptions: subs.map((s) => ({ id: s.id, ...subscriptionOut(s), createdAt: s.created_at })),
@@ -79,14 +85,14 @@ export default function staffToolRoutes(app, ctx) {
     await db.run(`insert into plan_grants (user_id, plan, reason, expires_at, granted_by)
       values (?, ?, ?, ${days ? "now() + make_interval(days => ?)" : "null"}, ?)`, ...[u.id, plan, reason, ...(days ? [days] : []), req.user.id]);
     await audit(req, "granted plan", "account", u.email, `${planName(plan)}${days ? ` for ${days} days` : ""}: ${reason}`);
-    res.status(201).json({ member: await memberOut(u) });
+    res.status(201).json({ member: await memberOut(u, req.user) });
   });
   app.post("/api/admin/members/:id/grants/:grantId/revoke", needStaff, needAdmin, async (req, res) => {
     const u = await member(req.params.id);
     const r = await db.run("update plan_grants set revoked_at = now(), revoked_by = ? where id = ? and user_id = ? and revoked_at is null", req.user.id, idParam(req.params.grantId), u.id);
     if (!r.changes) throw notFound("That plan isn't active.");
     await audit(req, "ended plan", "account", u.email, "");
-    res.json({ member: await memberOut(u) });
+    res.json({ member: await memberOut(u, req.user) });
   });
 
   // Suspend or reactivate. A suspended account can't sign in and its sessions end straight away.
@@ -99,12 +105,16 @@ export default function staffToolRoutes(app, ctx) {
     await db.run("update users set status = ? where id = ?", status, u.id);
     if (status === "suspended") await db.run("delete from sessions where user_id = ?", u.id);
     await audit(req, status === "suspended" ? "suspended" : "reactivated", "account", u.email, clean(req.body.reason, 300));
-    res.json({ member: await memberOut(await member(u.id)) });
+    res.json({ member: await memberOut(await member(u.id), req.user) });
   });
 
   app.post("/api/admin/members/:id/sign-out", needStaff, async (req, res) => {
     const u = await member(req.params.id);
-    const r = await db.run("delete from sessions where user_id = ?", u.id);
+    const self = u.id === req.user.id;
+    if (isStaff(u.role) && !self && req.user.role !== "admin") throw new HttpError(403, "Only admins can sign staff accounts out.", "admin_only");
+    const r = self
+      ? await db.run("delete from sessions where user_id = ? and token_hash != ?", u.id, hashToken(cookies(req)[COOKIE]))
+      : await db.run("delete from sessions where user_id = ?", u.id);
     await audit(req, "signed out", "account", u.email, `${r.changes} session${r.changes === 1 ? "" : "s"}`);
     res.json({ ended: r.changes });
   });
@@ -115,10 +125,11 @@ export default function staffToolRoutes(app, ctx) {
     const role = req.body.role;
     if (!["member", "staff", "admin"].includes(role)) throw bad("Choose member, staff or admin.");
     if (u.id === req.user.id) throw bad("Ask another admin to change your own role.");
-    if (u.role === "admin" && role !== "admin" && (await db.get("select count(*)::int as n from users where role = 'admin' and status = 'active'")).n <= 1) throw bad("The site needs at least one admin.");
+    if (u.role === "admin" && u.status === "active" && role !== "admin"
+      && (await db.get("select count(*)::int as n from users where role = 'admin' and status = 'active'")).n <= 1) throw bad("The site needs at least one admin.");
     await db.run("update users set role = ? where id = ?", role, u.id);
     await audit(req, "changed role", "account", u.email, `${u.role} → ${role}`);
-    res.json({ member: await memberOut(await member(u.id)) });
+    res.json({ member: await memberOut(await member(u.id), req.user) });
   });
 
   /* ---------------------------------------------------------- Business */
@@ -126,8 +137,10 @@ export default function staffToolRoutes(app, ctx) {
   app.get("/api/admin/business", needStaff, needAdmin, async (_req, res) => {
     const month = monthStart(), year = yearStart();
     const n = async (sql, ...args) => (await db.get(sql, ...args)).n;
-    const plans = await db.all(`select user_id, plan from subscriptions where status in ('active', 'trialing', 'past_due')
-      union all select user_id, plan from plan_grants where revoked_at is null and (expires_at is null or expires_at > now())`);
+    const plans = await db.all(`select x.user_id, x.plan from (
+        select user_id, plan from subscriptions where ${PAID_SQL}
+        union all select user_id, plan from plan_grants where revoked_at is null and (expires_at is null or expires_at > now())
+      ) x join users u on u.id = x.user_id where u.role = 'member'`);
     const best = new Map();
     for (const p of plans) if (PLANS[p.plan] && planRank(p.plan) > planRank(best.get(p.user_id) || "free")) best.set(p.user_id, p.plan);
     const members = await n("select count(*)::int as n from users where role = 'member'");
@@ -221,7 +234,7 @@ export default function staffToolRoutes(app, ctx) {
     for (const id of ids) {
       const r = action === "hide"
         ? await db.run("update properties set status = 'hidden', updated_at = now(), updated_by = ? where id = ? and status = 'published'", req.user.id, id)
-        : await db.run("update properties set availability_checked_at = now(), updated_at = now(), updated_by = ? where id = ? and status != 'removed'", req.user.id, id);
+        : await db.run("update properties set availability_checked_at = now(), updated_by = ? where id = ? and status != 'removed'", req.user.id, id);
       if (r.changes) { changed++; await audit(req, action === "hide" ? "hid" : "availability", "property", id, action === "hide" ? "Bulk hide" : "Confirmed unchanged (bulk)"); }
     }
     res.json({ changed });
@@ -256,7 +269,7 @@ export default function staffToolRoutes(app, ctx) {
   // The last run of each scheduled job, the last payment webhook, and which services are switched on.
   app.get("/api/admin/health", needStaff, async (_req, res) => {
     const jobs = {};
-    for (const job of ["backup", "prune", "alerts-daily", "alerts-instant", "provider-nudge"]) {
+    for (const job of ["backup", "prune", "billing-recheck", "alerts-daily", "alerts-instant", "provider-nudge"]) {
       const r = await db.get("select started_at, finished_at, ok, result from job_runs where job = ? order by started_at desc limit 1", job);
       const lastOk = await db.get("select started_at from job_runs where job = ? and ok order by started_at desc limit 1", job);
       jobs[job] = r ? { at: r.started_at, ok: r.ok, finished: !!r.finished_at, result: r.result.slice(0, 300), lastOkAt: lastOk?.started_at || null } : null;

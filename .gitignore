@@ -8,3 +8,10 @@ tmp/
 server/data/
 server/backups/
 .env
+
+# Playwright output
+test-results/
+playwright-report/
+
+# Claude Code agent worktrees
+.claude/worktrees/

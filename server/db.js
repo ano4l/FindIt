@@ -93,7 +93,8 @@ export async function openDb(url = process.env.DATABASE_URL) {
 // (Providers come before properties, because a listing can point at the provider that manages it.)
 export const BACKUP_TABLES = ["users", "locators", "providers", "provider_members", "properties", "favourites", "property_favourites",
   "reports", "contact_messages", "audit_log", "plan_grants", "subscriptions", "invoices",
-  "saved_searches", "shortlists", "shortlist_items", "share_links", "listing_submissions", "listing_claims", "duplicate_dismissals"];
+  "saved_searches", "shortlists", "shortlist_items", "share_links", "listing_submissions", "listing_claims", "duplicate_dismissals",
+  "stripe_prices", "assistant_usage", "recent_views", "listing_events", "alert_deliveries"];
 
 // Reads every backed-up table at one moment in time, so rows never point at something the copy lacks.
 export function exportTables(db) {
@@ -128,6 +129,13 @@ export function restoreTables(db, data) {
     }
     return counts;
   });
+}
+
+// The migration files this database hasn't had yet.
+export async function pendingMigrations(db) {
+  const has = await db.get("select to_regclass('public.schema_migrations') is not null as found");
+  const done = new Set(has?.found ? (await db.all("select name from schema_migrations")).map((r) => r.name) : []);
+  return readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort().filter((f) => !done.has(f));
 }
 
 // Applies any SQL files in server/migrations that haven't run yet, each in its own transaction.

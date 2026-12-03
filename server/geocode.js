@@ -36,7 +36,13 @@ export async function locateListing(db, before, after, geocoder = censusGeocode)
   }
   let found = null;
   try { found = await geocoder(query); }
-  catch (e) { console.warn(`[geocode] ${after.id}: ${e.message}`); }
+  catch (e) {
+    // The lookup itself failed (time-out, server error): any old position is for the old address, so it
+    // goes, but nothing is recorded as "looked up", so the next save or `pnpm geocode` tries again.
+    console.warn(`[geocode] ${after.id}: ${e.message}`);
+    await db.run("update properties set lat = null, lng = null, geo_source = null, geocoded_at = null where id = ? and coalesce(geo_source, '') != 'manual'", after.id);
+    return null;
+  }
   await db.run(`update properties set lat = ?, lng = ?, geo_source = ?, geocoded_at = now() where id = ? and coalesce(geo_source, '') != 'manual'`,
     found?.lat ?? null, found?.lng ?? null, found ? "census" : null, after.id);
   return found;

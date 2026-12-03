@@ -9,7 +9,6 @@
 import { readFileSync } from "node:fs";
 import Anthropic from "@anthropic-ai/sdk";
 import { openDb, migrate, seedLocators, seedProperties } from "./db.js";
-import { propertyOut } from "./listings.js";
 import { createTools, runAssistantTurn, estimateCents } from "./assistant.js";
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -22,7 +21,7 @@ if (!process.env.ANTHROPIC_API_KEY) { console.error("Set ANTHROPIC_API_KEY to ru
 const { cases } = JSON.parse(readFileSync(new URL("./assistant-eval.json", import.meta.url), "utf8"));
 const db = await openDb("memory");
 await migrate(db); await seedLocators(db); await seedProperties(db);
-const tools = createTools({ publishedProperties: async () => (await db.all("select * from properties where status = 'published'")).map(propertyOut) });
+const tools = createTools({ db });
 const client = new Anthropic({ maxRetries: 3 });
 const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 let passed = 0, ran = 0;

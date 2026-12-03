@@ -3,6 +3,9 @@
 import { clean } from "../http.js";
 
 const PAGES = ["/", "/apartments", "/locators", "/how-it-works", "/pricing", "/for-owners", "/for-locators", "/contact", "/privacy", "/terms"];
+// The page a browser error happened on, without anything secret: no query string (reset and confirm
+// tokens live there) and no share-link token (which is part of the path).
+export const scrubPath = (p) => String(p || "").split("?")[0].split("#")[0].replace(/^\/s\/[^/]+/, "/s/(link)");
 const xml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c]));
 
 export default function siteRoutes(app, ctx) {
@@ -35,7 +38,7 @@ export default function siteRoutes(app, ctx) {
   app.post("/api/client-errors", limit({ name: "client-errors", windowMs: 10 * 60000, max: 20 }), async (req, res) => {
     const message = clean(req.body.message, 500);
     if (!message) return res.json({ ok: true });
-    const path = clean(req.body.path, 300).split("?")[0];
+    const path = scrubPath(clean(req.body.path, 300));
     console.warn(`[browser] ${path} ${message}`);
     await db.run("insert into client_errors (message, stack, path, user_agent, user_id) values (?, ?, ?, ?, ?)",
       message, clean(req.body.stack, 4000), path, clean(req.get("user-agent"), 300), req.user?.id ?? null);

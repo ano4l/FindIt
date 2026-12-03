@@ -100,6 +100,14 @@ export function fakeStripe() {
           return s;
         },
         retrieve: async (id) => { const s = state.sessions.get(id); if (!s) throw notFoundErr("checkout session"); return structuredClone(s); },
+        list: async ({ customer, status }) => ({ data: [...state.sessions.values()].filter((s) => s.customer === customer && (!status || s.status === status)).map((s) => structuredClone(s)) }),
+        expire: async (id) => {
+          const s = state.sessions.get(id);
+          if (!s) throw notFoundErr("checkout session");
+          if (s.status !== "open") throw Object.assign(new Error("Only open sessions can be expired"), { type: "StripeInvalidRequestError" });
+          s.status = "expired";
+          return structuredClone(s);
+        },
       },
     },
     subscriptions: {

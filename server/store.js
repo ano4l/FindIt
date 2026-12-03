@@ -33,6 +33,8 @@ export function createStore(db, storage) {
     // Keeps only the columns whose value actually differs from the stored row.
     changedOnly: (existing, data) => Object.fromEntries(Object.entries(data).filter(([c, v]) => (existing[c] ?? null) !== (v ?? null))),
     fieldNames: (cols) => cols.map((c) => c.replace(/_/g, " ")).join(", "),
+    // Whether a photo address is a file uploaded to FindIt's own storage (not a link to another site).
+    isUploaded: (url) => (storage.ownsUrl ? storage.ownsUrl(String(url)) : /^\/uploads\/[\w.-]+$/.test(String(url))),
     // Stores an uploaded photo (JPEG, PNG or WebP, checked by its content, not its name) and returns its URL.
     savePhoto: async (body) => {
       const buf = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
