@@ -22,6 +22,7 @@ import billingRoutes, { billingWebhook } from "./routes/billing.js";
 import toolRoutes from "./routes/tools.js";
 import alertRoutes, { unsubscribeEarly } from "./routes/alerts.js";
 import providerRoutes from "./routes/providers.js";
+import staffToolRoutes from "./routes/staff-tools.js";
 import { recordListingEvents } from "./alerts.js";
 
 // Kept here as well so older imports keep working.
@@ -153,7 +154,7 @@ export function createApp(db, {
     next();
   });
 
-  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, jobRoutes]) routes(app, ctx);
+  for (const routes of [authRoutes, publicRoutes, memberRoutes, toolRoutes, alertRoutes, billingRoutes, providerRoutes, adminRoutes, staffToolRoutes, jobRoutes]) routes(app, ctx);
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
   // Uploaded photos in local development. Served with a locked-down CSP so a file can never run as a page.
