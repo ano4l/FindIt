@@ -95,7 +95,7 @@ function Footer({ user, provider = null }) {
         <div className="footer-column"><strong>PARTNERS</strong><Link href="/for-owners">Owners &amp; managers</Link><Link href="/for-locators">Locators &amp; realtors</Link><Link href="/contact">Contact</Link></div>
         <div className="footer-column"><strong>ACCOUNT</strong>{user ? <>{isStaff(user.role) && <Link href="/staff">Staff console</Link>}{provider && <Link href="/provider">Provider portal</Link>}<Link href="/account">My account</Link></> : <><Link href="/signin">Log in</Link><Link href="/signup">Join FindIt</Link></>}<Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
       </div>
-      <div className="page-shell footer-bottom"><span>© 2026 FindIt HTX</span><span>Listing details come from properties and partners. Always confirm with the property before you sign.</span></div>
+      <div className="page-shell footer-bottom"><span>© 2026 FindIt HTX</span><span>Listing details come from properties and partners. Always confirm with the property before you sign. <Link href="/terms#fair-housing">Equal Housing Opportunity</Link>.</span></div>
     </footer>
   );
 }
@@ -148,12 +148,25 @@ export function UpgradePrompt({ error, onClose }) {
   );
 }
 
+// Sends an unexpected browser error to the server for the staff System tab (at most five a page load).
+let errorsSent = 0;
+export function reportError(error) {
+  if (errorsSent++ >= 5) return;
+  try {
+    fetch("/api/client-errors", {
+      method: "POST", keepalive: true, credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "findit" },
+      body: JSON.stringify({ message: String(error?.message || error || "Unknown error").slice(0, 500), stack: String(error?.stack || "").slice(0, 4000), path: window.location.pathname }),
+    }).catch(() => {});
+  } catch { /* reporting must never cause another error */ }
+}
+
 // Catches an unexpected error while drawing a page, so the visitor gets a message and a way back
 // instead of a blank screen.
 export class ErrorBoundary extends React.Component {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(error) { console.error(error); }
+  componentDidCatch(error) { console.error(error); reportError(error); }
   render() {
     if (!this.state.failed) return this.props.children;
     return (

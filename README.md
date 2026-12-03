@@ -158,4 +158,6 @@ The 12 apartment listings and 6 locator profiles are fictional and labelled “S
 - Automated tests cover the API (`pnpm test`); the screens are checked by hand in a browser. There is no browser test suite or CI yet.
 - Search runs in memory over published listings — fine for the beta's hundreds of listings; move filtering into SQL before tens of thousands.
 - Free Supabase projects pause after a period of inactivity; use a paid plan for anything client-facing.
-- Saved searches, shortlists, alerts, payments and memberships, provider self-service accounts, the AI assistant and map view are Milestone 2.
+- CI (`.github/workflows/ci.yml`) runs the API tests and the build on every pull request; there are no browser tests yet.
+- Launch steps (accounts, keys, policies, content, go-live) are in [`docs/launch-checklist.md`](docs/launch-checklist.md); support how-tos in [`docs/runbook.md`](docs/runbook.md).
+- `pnpm samples:remove --yes` takes the sample listings and locators off a site before launch.

@@ -172,18 +172,38 @@ export function ContactPage({ search }) {
   );
 }
 
+// DRAFT POLICIES: written to match how the site works, for the FindIt business and its lawyer to review
+// and approve before the public launch (see docs/launch-checklist.md). Update POLICY_DATE when they change.
+const POLICY_DATE = "December 1, 2026";
+
 export function PrivacyPage() {
   return (
-    <InfoPage eyebrow="PRIVACY" title="Privacy" intro="This beta collects as little as it can. This summary will be replaced by a full privacy policy approved before public launch.">
+    <InfoPage eyebrow="PRIVACY" title="Privacy policy" intro={`How FindIt HTX handles your information. Last updated ${POLICY_DATE}.`}>
       <div className="prose">
-        <h2>What we store</h2>
-        <p>Your name, email address and a secure hash of your password (never the password itself). The apartments and locators you save. Reports you send — with your account email if you were signed in. Messages you send through the contact form.</p>
-        <h2>Sign-in security</h2>
-        <p>Sessions use a secure, http-only cookie. Session, email-confirmation and password-reset tokens are stored only as hashes and expire automatically. Resetting your password signs you out everywhere.</p>
-        <h2>What we don’t do</h2>
-        <p>We don’t collect payment details, sell your information or use advertising trackers. When you contact a property or locator, you do so directly — we don’t pass your details to them.</p>
-        <h2>Questions or requests</h2>
-        <p>To ask what we hold about you or to delete your account, <Link className="text-link" href="/contact?topic=Account%20help">contact us</Link>.</p>
+        <h2>What we keep</h2>
+        <p><strong>Your account:</strong> your name, email address, a secure hash of your password (never the password itself), your plan, and when you last signed in.</p>
+        <p><strong>What you save:</strong> saved apartments and locators, saved searches and their alert settings, shortlists with your notes, share links you create and how often they were opened, and the last 50 listings you opened while signed in.</p>
+        <p><strong>Assistant chats:</strong> your messages to the FindIt assistant and its answers, kept for 7 days after your last message so a conversation can continue, then deleted. We also count messages each month for plan limits.</p>
+        <p><strong>Payments:</strong> card details go straight to Stripe, our payment provider; FindIt never sees or stores your card number. We keep your Stripe customer reference, your subscription’s status and renewal date, and the amounts of your invoices.</p>
+        <p><strong>Provider accounts:</strong> company details, your role, the properties you say you manage, and the listings, photos and changes you send us.</p>
+        <p><strong>Other things you send us:</strong> reports about listings (with your account email if you were signed in) and contact-form messages.</p>
+        <p><strong>Technical records:</strong> to stop abuse we briefly record network addresses with request counts; these are cleared within a day. Our hosting provider keeps standard server logs.</p>
+        <h2>How we use it</h2>
+        <p>To run your account and the features you use: saving, searches and alerts, shortlists and sharing, the map, the assistant, billing, and the provider portal. To keep listings accurate, respond to reports and messages, and protect the site. We don’t sell your information and we don’t use advertising trackers.</p>
+        <h2>Who processes it for us</h2>
+        <p>Service providers that run parts of FindIt, each only for that purpose: <strong>Vercel</strong> (hosting), <strong>Supabase</strong> (database, photo and backup storage), <strong>Stripe</strong> (payments and receipts), <strong>Resend</strong> (email), <strong>Anthropic</strong> (the assistant: your messages and the listing information it looks up are sent to Anthropic’s Claude service to write an answer), and the map tile provider (<strong>OpenFreeMap</strong> or <strong>MapTiler</strong>), which sees your network address when your browser loads map images. Listing addresses (not your information) are sent to the <strong>US Census Bureau</strong> geocoder to place listings on the map.</p>
+        <h2>Sharing you choose</h2>
+        <p>A shortlist share link shows that shortlist’s listings, your first name and, if you choose, your notes for sharing, to anyone who has the link, until it expires or you turn it off. Private notes are never shared. When you contact a property or locator, you do so directly; we don’t pass your details to them.</p>
+        <h2>How long we keep it</h2>
+        <p>Sign-in sessions last up to 14 days. Assistant chats are deleted 7 days after your last message. Recently viewed keeps your last 50 listings. When you delete your account, your account and everything saved in it are deleted straight away; daily backups that may still contain it are replaced within about 30 days. Payment records are kept as long as the law requires for tax and accounting.</p>
+        <h2>Your choices</h2>
+        <p>Change your details and password, or delete your account, under Account → Settings. Turn email alerts off for one search or all of them from any alert email or under Account → Searches. Clear your recently viewed list at any time. To ask what we hold about you, or for anything else, <Link className="text-link" href="/contact?topic=Account%20help">contact us</Link>.</p>
+        <h2>Security</h2>
+        <p>Passwords are stored as salted hashes; sign-in, email and share-link tokens are stored only as hashes and expire. Connections are encrypted. Staff access is limited to staff accounts, and staff actions are logged.</p>
+        <h2>Children</h2>
+        <p>FindIt is for adults looking for housing and isn’t meant for anyone under 18.</p>
+        <h2>Changes</h2>
+        <p>If we change this policy in a way that matters, we’ll say so on the site and, for account holders, by email.</p>
       </div>
     </InfoPage>
   );
@@ -191,18 +211,37 @@ export function PrivacyPage() {
 
 export function TermsPage() {
   return (
-    <InfoPage eyebrow="TERMS" title="Terms of use" intro="These beta terms will be replaced by final terms of use approved before public launch.">
+    <InfoPage eyebrow="TERMS" title="Terms of use" intro={`The terms for using FindIt HTX, including paid memberships and provider accounts. Last updated ${POLICY_DATE}.`}>
       <div className="prose">
         <h2>What FindIt is</h2>
-        <p>FindIt helps people discover rental apartments and apartment locators in the Houston area. FindIt does not take applications, sign leases, collect rent or handle any payments.</p>
+        <p>FindIt helps people find rental apartments and apartment locators in the Houston area. FindIt doesn’t take rental applications, sign leases, collect rent or deposits, or act as anyone’s agent.</p>
         <h2>Listing information</h2>
-        <p>Listing details are supplied or approved by properties and partners. Prices, availability and incentives change often and may be incomplete or out of date. Each listing shows its source and when it was last checked. Always confirm details directly with the property before you visit, apply or pay anything.</p>
-        <h2>Sample content</h2>
-        <p>During the beta some listings and profiles are samples, clearly labelled as such. They do not describe real properties or people.</p>
+        <p>Listing details come from properties, providers and partners, and are checked by our team. Prices, availability and incentives change often and may be incomplete or out of date. Each listing shows its source and when its availability was last checked. Always confirm details directly with the property before you visit, apply or pay anything.</p>
+        <h2>Your account</h2>
+        <p>Keep your password private; you’re responsible for what happens under your account. One person per account. We may suspend accounts that break these terms or put others at risk.</p>
+        <h2 id="membership">Memberships and billing</h2>
+        <p>Paid plans are billed once a year, in advance, by card through Stripe, and <strong>renew automatically</strong> each year until you cancel. You can cancel at any time under Account → Membership → Manage billing; your plan stays active until the end of the year you’ve paid for, then your account moves to the Free plan. Moving to a higher plan takes effect straight away and is charged for the rest of your current year; moving to a lower plan takes effect at your next renewal. If a renewal payment fails we’ll try again for a short time while your plan continues; if it still fails, the account moves to the Free plan. Payments aren’t refundable except where the law requires, though we may refund at our discretion. Prices may change, with at least 30 days’ notice before your next renewal. Team and Enterprise plans are arranged and invoiced directly with our team.</p>
+        <p>If your plan changes, nothing you’ve saved is deleted. Anything over your new plan’s limits stays visible but read-only (for example, alerts for extra saved searches pause) until you upgrade or remove some.</p>
+        <h2>Shortlists and share links</h2>
+        <p>Anyone with a share link can see that shortlist until the link expires or you turn it off, so share links only with people you choose. Notes you add for sharing are visible through links that include notes; private notes never are.</p>
+        <h2>The FindIt assistant</h2>
+        <p>The assistant is automated. It searches FindIt’s listings and can make mistakes; it can’t check whether a unit is still available, negotiate on your behalf, or give legal or financial advice. Confirm anything important with the property. Don’t share sensitive personal information in chats. Monthly message limits depend on your plan.</p>
+        <h2>Email alerts</h2>
+        <p>Alerts are sent for saved searches you turn them on for, at most daily (or more often on plans that include it). Every alert email has a link to stop it.</p>
+        <h2 id="providers">Provider accounts</h2>
+        <p>Property owners and management companies may apply for a free provider account. By using one you confirm that you’re authorised to list and update each property; that what you publish is accurate and kept current; that you have the right to publish every photo and description you upload and that FindIt may display them; and that your listings comply with fair housing law. Availability and rent changes may go live straight away; other changes are reviewed first. We may edit, hide or remove listings and suspend provider accounts, for example after reports of inaccurate information.</p>
+        <h2 id="fair-housing">Fair housing</h2>
+        <p>FindIt supports the federal Fair Housing Act and Texas fair housing law. We don’t permit listings, searches, messages or other use of FindIt that discriminates, or shows a preference, based on race, color, religion, sex, disability, familial status or national origin. <strong>Equal Housing Opportunity.</strong></p>
+        <h2>Using FindIt fairly</h2>
+        <p>Don’t copy or scrape listings in bulk, interfere with the site, try to reach other people’s accounts, post false reports, or use FindIt to send spam or harass anyone.</p>
         <h2>Third-party sites</h2>
         <p>Links to property websites, tour booking pages and locators’ own listings open sites we don’t control.</p>
         <h2>Reporting problems</h2>
-        <p>If something looks wrong, use “Report a problem”. Our staff review reports and may correct, hide or remove information.</p>
+        <p>If something looks wrong, use “Report a problem” on the listing. Our team reviews every report and may correct, hide or remove information. For photo or content takedown requests, <Link className="text-link" href="/contact?topic=Report%20a%20correction">contact us</Link>.</p>
+        <h2>Our responsibility</h2>
+        <p>FindIt is provided as it is. To the extent the law allows, we aren’t responsible for decisions made using listing information, for the conduct of properties, providers or locators, or for losses from the site being unavailable.</p>
+        <h2>Changes and contact</h2>
+        <p>We may update these terms; we’ll give notice on the site and, for account holders, by email before significant changes take effect. These terms are governed by the laws of Texas. Questions: <Link className="text-link" href="/contact">contact us</Link>.</p>
       </div>
     </InfoPage>
   );

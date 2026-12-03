@@ -137,6 +137,7 @@ export const api = {
     bulk: (ids, action) => call("POST", "/admin/properties/bulk", { ids, action }),
     reportNote: (rid, note) => call("POST", `/admin/reports/${rid}/note`, { note }),
     health: () => call("GET", "/admin/health"),
+    clientErrors: () => call("GET", "/admin/client-errors"),
     setLocation: (pid, b) => call("POST", `/admin/properties/${id(pid)}/location`, b),
     providers: (status) => call("GET", `/admin/providers${q({ status })}`),
     updateProvider: (pid, b) => call("POST", `/admin/providers/${pid}`, b),

@@ -19,7 +19,8 @@
     "restore": "node --env-file-if-exists=.env server/restore.js",
     "test": "node --test --test-force-exit server/*.test.js",
     "geocode": "node --env-file-if-exists=.env server/geocode-all.js",
-    "assistant:eval": "node --env-file-if-exists=.env server/assistant-eval.js"
+    "assistant:eval": "node --env-file-if-exists=.env server/assistant-eval.js",
+    "samples:remove": "node --env-file-if-exists=.env server/remove-samples.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
