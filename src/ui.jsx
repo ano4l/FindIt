@@ -100,7 +100,7 @@ function Footer({ user, provider = null }) {
   );
 }
 
-export function Shell({ children, user, provider = null, count, signOut, route, notice = "", banner = null }) {
+export function Shell({ children, user, provider = null, count, signOut, route, notice = "", banner = null, assistant = null }) {
   return (
     <>
       <a className="skip-link" href="#main">Skip to content</a>
@@ -108,6 +108,7 @@ export function Shell({ children, user, provider = null, count, signOut, route, 
       {banner}
       <div id="main" tabIndex={-1}>{children}</div>
       <Footer user={user} provider={provider} />
+      {assistant}
       {notice && <p className="app-toast" role="alert">{notice}</p>}
     </>
   );

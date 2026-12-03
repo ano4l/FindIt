@@ -75,6 +75,10 @@ export const api = {
     share: (sid, b) => call("POST", `/shortlists/${sid}/links`, b),
     revoke: (sid, linkId) => call("DELETE", `/shortlists/${sid}/links/${linkId}`),
   },
+  assistant: {
+    get: () => call("GET", "/assistant"),
+    forget: (cid) => call("DELETE", `/assistant/conversations/${id(cid)}`),
+  },
   alertsPaused: (paused) => call("PATCH", "/account/alerts", { paused }),
   unsubscribe: {
     info: (token) => call("GET", `/email/unsubscribe?token=${id(token)}`),
@@ -133,6 +137,7 @@ export const api = {
     bulk: (ids, action) => call("POST", "/admin/properties/bulk", { ids, action }),
     reportNote: (rid, note) => call("POST", `/admin/reports/${rid}/note`, { note }),
     health: () => call("GET", "/admin/health"),
+    setLocation: (pid, b) => call("POST", `/admin/properties/${id(pid)}/location`, b),
     providers: (status) => call("GET", `/admin/providers${q({ status })}`),
     updateProvider: (pid, b) => call("POST", `/admin/providers/${pid}`, b),
     submissions: (status) => call("GET", `/admin/submissions${q({ status })}`),

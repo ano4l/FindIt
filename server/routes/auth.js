@@ -6,7 +6,7 @@ import { emails } from "../emails.js";
 export const userOut = (u) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
 
 export default function authRoutes(app, ctx) {
-  const { db, emailOn, mail, origin, cookies, setCookie, COOKIE, needUser, limit, entitlements, billingOn } = ctx;
+  const { db, emailOn, mail, origin, cookies, setCookie, COOKIE, needUser, limit, entitlements, billingOn, anthropic } = ctx;
 
   const ADMIN_LOCK = "select pg_advisory_xact_lock(724002)";
   // Any staff account (for example one made with `pnpm staff`) means the site already has an owner.
@@ -131,7 +131,7 @@ export default function authRoutes(app, ctx) {
     // The provider this account acts for, if any, so the site can link to the provider portal.
     provider: req.user ? (await db.get(`select p.id, p.name, p.status from providers p join provider_members m on m.provider_id = p.id
       where m.user_id = ? order by case p.status when 'approved' then 0 when 'pending' then 1 else 2 end limit 1`, req.user.id)) || null : null,
-    emailOn: emailOn(), billingOn: billingOn(),
+    emailOn: emailOn(), billingOn: billingOn(), assistantOn: !!(await anthropic()),
   }));
 
   app.post("/api/auth/forgot", authLimit, async (req, res) => {

@@ -5,6 +5,8 @@ import { currentPlan, subscriptionOut, PAID_STATUSES } from "../entitlements.js"
 import { PLANS, PLAN_CODES, planName, planRank } from "../../shared/plans.js";
 import { STALE_DAYS, isStaff } from "../../shared/catalog.js";
 import { propertyOut } from "../listings.js";
+import { inTexas, locateListing } from "../geocode.js";
+import { estimateCents, MODEL as ASSISTANT_MODEL } from "../assistant.js";
 
 // "100 block of Yale Street, Suite 2" and "100 Yale St" both become "100 yale st".
 const STREET_WORDS = { street: "st", avenue: "ave", road: "rd", boulevard: "blvd", drive: "dr", lane: "ln", parkway: "pkwy", court: "ct", place: "pl", freeway: "fwy", north: "n", south: "s", east: "e", west: "w" };
@@ -150,6 +152,13 @@ export default function staffToolRoutes(app, ctx) {
         thisYear: await n("select coalesce(sum(amount_paid), 0)::int as n from invoices where status = 'paid' and paid_at >= ?::timestamptz", year),
         byMonth: revenue,
       },
+      assistant: await (async () => {
+        const u = await db.get(`select coalesce(sum(messages), 0)::int as messages, count(*)::int as members, coalesce(sum(input_tokens), 0)::bigint as input,
+          coalesce(sum(output_tokens), 0)::bigint as output, coalesce(sum(cache_read_tokens), 0)::bigint as cache_read, coalesce(sum(cache_write_tokens), 0)::bigint as cache_write
+          from assistant_usage where month = ?`, month.slice(0, 7));
+        const tokens = { input: Number(u.input), output: Number(u.output), cacheRead: Number(u.cache_read), cacheWrite: Number(u.cache_write) };
+        return { messages: u.messages, members: u.members, ...tokens, estimatedCents: estimateCents(tokens), model: ASSISTANT_MODEL };
+      })(),
       alerts: { emailsThisMonth: alertRuns.reduce((sum, r) => { try { return sum + (JSON.parse(r.result).emails || 0); } catch { return sum; } }, 0) },
       providers: {
         approved: await n("select count(*)::int as n from providers where status = 'approved'"),
@@ -185,6 +194,7 @@ export default function staffToolRoutes(app, ctx) {
       where p.status != 'removed' group by p.id having count(r.id) >= 2 order by count(r.id) desc`);
     const providerStale = rows.filter((r) => r.provider_id && r.status === "published" && (!r.availability_checked_at || r.availability_checked_at < new Date(Date.now() - STALE_DAYS * 86400000).toISOString()));
     res.json({
+      noLocation: rows.filter((r) => r.status === "published" && r.lat == null).map((r) => ({ ...brief(r), hasAddress: !!String(r.address || "").trim() })),
       duplicates: [...pairs.values()],
       reported: reported.map((r) => ({ ...brief(r), reports: r.reports })),
       providerStale: providerStale.map(brief),
@@ -215,6 +225,23 @@ export default function staffToolRoutes(app, ctx) {
       if (r.changes) { changed++; await audit(req, action === "hide" ? "hid" : "availability", "property", id, action === "hide" ? "Bulk hide" : "Confirmed unchanged (bulk)"); }
     }
     res.json({ changed });
+  });
+
+  /* ------------------------------------------------------ Map positions */
+  app.post("/api/admin/properties/:id/location", needStaff, async (req, res) => {
+    const row = await db.get("select * from properties where id = ? and status != 'removed'", req.params.id);
+    if (!row) throw notFound("Listing not found.");
+    if (req.body.clear) {
+      await db.run("update properties set lat = null, lng = null, geo_source = null, geocoded_at = null where id = ?", row.id);
+      await locateListing(db, null, await db.get("select * from properties where id = ?", row.id), ctx.geocoder);
+      await audit(req, "moved pin", "property", row.id, "Back to the address lookup");
+    } else {
+      const lat = Number(req.body.lat), lng = Number(req.body.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !inTexas(lat, lng)) throw bad("Place the pin in Texas.");
+      await db.run("update properties set lat = ?, lng = ?, geo_source = 'manual', geocoded_at = now() where id = ?", lat, lng, row.id);
+      await audit(req, "moved pin", "property", row.id, `${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+    }
+    res.json({ location: propertyOut(await db.get("select * from properties where id = ?", row.id)).location });
   });
 
   /* ------------------------------------------------------- Report notes */

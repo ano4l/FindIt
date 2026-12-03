@@ -9,6 +9,7 @@ import { ErrorBoundary, Link, PastDueBanner, Shell, go, pathNow, usePageTitle } 
 import { PricingPage } from "./pricing.jsx";
 import { SaveSearchButton, SharedShortlistPage, ShortlistButton, UnsubscribePage } from "./tools.jsx";
 import { ProviderApplyPage, ProviderPortal } from "./provider.jsx";
+import { AssistantLauncher } from "./assistant.jsx";
 import { ApartmentsPage, PropertyPage } from "./properties.jsx";
 import { LocatorProfilePage, LocatorsPage } from "./locators.jsx";
 import {
@@ -35,6 +36,7 @@ function App() {
   const [billingOn, setBillingOn] = useState(false); // true once online payment is set up
   const [membership, setMembership] = useState(null); // the signed-in member's plan
   const [provider, setProvider] = useState(null); // the provider this account acts for, if any
+  const [assistantOn, setAssistantOn] = useState(false); // true once the assistant is set up (ANTHROPIC_API_KEY)
   const [saved, setSaved] = useState(EMPTY_SAVED);
   const [savedError, setSavedError] = useState("");
   const [savedLoading, setSavedLoading] = useState(false);
@@ -49,7 +51,7 @@ function App() {
   }, []);
   // Who is signed in and their plan. Called again after signing in and after a plan changes.
   const loadMe = useCallback(() => api.me()
-    .then((r) => { setUser(r.user); setMembership(r.membership); setProvider(r.provider || null); setEmailOn(r.emailOn !== false); setBillingOn(!!r.billingOn); })
+    .then((r) => { setUser(r.user); setMembership(r.membership); setProvider(r.provider || null); setAssistantOn(!!r.assistantOn); setEmailOn(r.emailOn !== false); setBillingOn(!!r.billingOn); })
     .catch(() => { setUser(null); setMembership(null); }), []);
   useEffect(() => { loadMe().finally(() => setAuthReady(true)); }, [loadMe]);
   useEffect(() => {
@@ -101,7 +103,7 @@ function App() {
   if (route === "/staff" && isStaff(user.role)) return <StaffConsole user={user} onHome={() => go("/")} onSignOut={signOut} />;
 
   const banner = membership?.subscription?.pastDue ? <PastDueBanner planName={membership.subscription.planName} /> : null;
-  const shell = (page) => <Shell user={user} provider={provider} count={saved.locators.length + saved.properties.length} signOut={signOut} route={route} notice={notice} banner={banner}>{page}</Shell>;
+  const shell = (page) => <Shell user={user} provider={provider} assistant={user && assistantOn ? <AssistantLauncher key={user.id} /> : null} count={saved.locators.length + saved.properties.length} signOut={signOut} route={route} notice={notice} banner={banner}>{page}</Shell>;
   const propertyMatch = route.match(/^\/apartments\/([^/]+)\/?$/);
   const locatorMatch = route.match(/^\/locators\/([^/]+)\/?$/);
 

@@ -75,6 +75,16 @@ Members on a plan with alerts can turn them on for any saved search. When staff 
 - "Instant" alerts (Power User and above) need an hourly run, which needs **Vercel Pro** (Hobby only allows daily cron jobs and rejects a deployment that asks for more). On Pro, add `{ "path": "/api/cron/alerts?frequency=instant", "schedule": "0 * * * *" }` to `crons` in `vercel.json`. Until then instant searches are included in the daily email.
 - Set up SPF, DKIM (from Resend) and a DMARC record for the sending domain before alerts go to real members.
 
+### Map
+
+The Apartments page has a **List | Map** toggle (`?view=map`, so map searches can be shared). The map is a paid feature once plan limits are on (Starter and above). Positions come from the **US Census Bureau geocoder** (free, no key, results may be stored) whenever a listing is created or its address changes; if an address isn't found the listing simply isn't on the map, shows under staff **Quality → Not on the map**, and staff can drag its pin in the listing editor (a hand-placed pin is never overwritten). `pnpm geocode` looks up every listing that has no position yet (one a second; add `--retry` to try ones that failed). Tiles come from OpenFreeMap unless `VITE_MAP_STYLE_URL` is set. MapLibre is loaded only when the map is opened.
+
+### Assistant
+
+"Ask FindIt" appears for signed-in members once `ANTHROPIC_API_KEY` is set. It answers from FindIt's own published listings through two read-only tools (search, and one listing's details) on the Claude Messages API, streaming its answer; the listing cards in the chat are built from the database, not from the model's words. The system prompt covers availability (always with its checked date, never promised), no negotiation or legal advice, fair housing, and treating listing text as data. Conversations are stored on the server and deleted 7 days after the last message (the daily clean-up does this); each member has a monthly message cap from their plan (`ASSISTANT_BETA_MONTHLY_CAP`, default 30, while plan limits are off). Set a monthly spend limit in the Anthropic console as well.
+- **Choosing the model:** `pnpm assistant:eval` runs 50 checks (searches, help questions, availability promises, negotiation, fair-housing and prompt-injection cases) against the sample listings, with real API calls (roughly a couple of dollars a run). Compare `--model claude-opus-5-5 --effort low` with cheaper options such as `--model claude-sonnet-5-5` or `--model claude-haiku-5-5`, then set `ASSISTANT_MODEL` and `ASSISTANT_EFFORT`. Re-run it whenever the prompt or model changes.
+- The API function may run for up to 60 seconds (`vercel.json`), enough for a streamed answer.
+
 How it runs on Vercel:
 - The built React app is served from Vercel's CDN; `vercel.json` sends `/api/*` to the Express app in `api/index.js` and every other path to the app shell. Security headers and the Content-Security-Policy are set in `vercel.json`.
 - Three daily Vercel Cron jobs, all protected by `CRON_SECRET`: `/api/cron/backup` saves a copy of the data (see *Backups*), `/api/cron/prune` clears expired sessions, email links, old rate-limit records, old listing events and old share links, and `/api/cron/alerts` sends alert emails (see *Email alerts*). Each run is recorded in `job_runs`.

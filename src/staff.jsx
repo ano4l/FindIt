@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ExternalLink, LogOut, Plus } from "lucide-react";
 import { AVAILABILITY, isStale, money } from "../shared/catalog.js";
 import { EMPTY_PROPERTY, ListingFields, formBody, toForm } from "./listing-form.jsx";
 import { ProvidersTab, ReviewTab } from "./staff-review.jsx";
 import { BusinessTab, MembersTab, QualityTab, SystemTab } from "./staff-tools.jsx";
+const LocationPicker = lazy(() => import("./map.jsx").then((m) => ({ default: m.LocationPicker })));
 import { api, formatDate, daysAgo } from "./api.js";
 import { Brand } from "./account.jsx";
 import { Freshness, Link } from "./ui.jsx";
@@ -223,6 +224,13 @@ function PropertyEditor({ id, run, onDone }) {
       <ListingFields form={form} setForm={setForm} staff editing={!!id} locators={locators}
         uploadPhoto={async (file) => (await api.admin.upload(file)).url} onUploading={setUploading}
         confirmAvailability={confirmAvailability} setConfirmAvailability={setConfirmAvailability} />
+      {id && (
+        <fieldset><legend>Map position</legend>
+          <Suspense fallback={<p role="status">Loading the map…</p>}>
+            <LocationPicker propertyId={id} location={form.location} onChange={(location) => setForm((f) => ({ ...f, location }))} />
+          </Suspense>
+        </fieldset>
+      )}
 
       {/* Stays at the bottom of the window while the form is on screen, so staff can save from anywhere in it. */}
       <div className="form-save-bar">
