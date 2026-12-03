@@ -10,6 +10,35 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = resolve(here, "migrations");
 
+// Raised when the database gives no answer in time (see `answered` below). The API turns it into a 503.
+export class DatabaseTimeout extends Error {
+  constructor(ms) { super(`The database gave no answer within ${ms} ms.`); this.name = "DatabaseTimeout"; this.status = 503; this.code = "db_timeout"; }
+}
+
+// Runs `work()`; if it hasn't finished after `ms`, calls `onStuck()` and fails with DatabaseTimeout
+// instead of waiting for ever. (The work itself can't be cancelled: `onStuck` is where the caller throws
+// away whatever it was waiting on.) `ms` of 0 means no limit.
+export function answered(work, ms, onStuck = () => {}) {
+  if (!ms) return work();
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => { try { onStuck(); } finally { reject(new DatabaseTimeout(ms)); } }, ms); });
+  return Promise.race([work(), late]).finally(() => clearTimeout(timer));
+}
+
+// Keeps a hosted function awake until `ms` after the latest call, by handing the platform one promise
+// at a time to wait for. `waitUntil` is the platform's "don't pause me until this settles".
+export function awakeUntilQuiet(waitUntil, ms) {
+  let pending = null;
+  return () => {
+    if (pending) { clearTimeout(pending.timer); pending.done(); }
+    let done;
+    const settled = new Promise((r) => { done = r; });
+    const timer = setTimeout(() => { if (pending?.timer === timer) pending = null; done(); }, ms);
+    pending = { timer, done };
+    try { waitUntil(settled); } catch { /* not inside a request: nothing to keep awake */ }
+  };
+}
+
 const numbered = (sql) => { let i = 0; return sql.replace(/\?/g, () => `$${++i}`); };
 // Timestamps come back as Date objects; the app works with ISO strings.
 const plain = (row) => {
@@ -36,26 +65,58 @@ function wrap(driver) {
 async function postgresDriver(url) {
   const { default: postgres } = await import("postgres");
   const local = /@(localhost|127\.0\.0\.1)(:\d+)?\//.test(url);
-  const sql = postgres(url, {
+  // On Vercel a function is paused between requests. A connection that is still open when that happens
+  // can be dead when the function wakes up, and a query sent down it never gets an answer: the request
+  // then hangs until Vercel's time limit. Two things stop that (the same approach as Vercel's own
+  // attachDatabasePool helper, which doesn't know this driver):
+  //  1. Idle connections close after a few seconds, and after every query the function is kept awake
+  //     just long enough for that to happen, so it is never paused holding an open connection.
+  //  2. As a safety net, a query that gets no answer in time fails with a 503 and the connections are
+  //     replaced, instead of every later request queuing up behind a dead one.
+  // Scripts run from a computer (migrations, backups) have neither: they may rightly take a long time.
+  const hosted = !!process.env.VERCEL;
+  const idleSeconds = hosted ? 5 : 20;
+  const queryMs = hosted ? Number(process.env.DB_QUERY_TIMEOUT_MS || 15000) : 0;
+  const connect = () => postgres(url, {
     // Supabase's transaction pooler (port 6543) doesn't keep prepared statements.
     prepare: false,
     max: Number(process.env.DB_POOL_MAX || 3),
-    idle_timeout: 20,
+    idle_timeout: idleSeconds,
     connect_timeout: 10,
     ...(/sslmode=/.test(url) ? {} : { ssl: local ? false : "require" }),
     onnotice: () => {},
   });
-  const make = (s) => ({
+  let sql = connect();
+  // Throws the current connections away (without waiting for them) and starts again with new ones.
+  const replace = (stuck) => {
+    if (sql !== stuck) return; // someone already replaced them
+    console.error("[db] No answer from the database in time; replacing its connections.");
+    sql = connect();
+    stuck.end({ timeout: 0 }).catch(() => {});
+  };
+  let stayAwake = () => {};
+  if (hosted) {
+    const { waitUntil } = await import("@vercel/functions");
+    stayAwake = awakeUntilQuiet(waitUntil, idleSeconds * 1000 + 500);
+  }
+  // A query (or transaction) on the current connections, with the time limit and the stay-awake.
+  const guarded = (work, ms) => { const s = sql; return answered(() => work(s), ms, () => replace(s)).finally(stayAwake); };
+  const rows = (r) => ({ rows: Array.from(r), count: r.count ?? 0 });
+  // Inside a transaction there is one connection and no limit of its own: the transaction's limit covers it.
+  const inside = (tx) => ({
     kind: "postgres",
-    query: async (text, params) => {
-      const r = await s.unsafe(text, params);
-      return { rows: Array.from(r), count: r.count ?? 0 };
-    },
-    exec: (text) => s.unsafe(text),
-    transaction: (fn) => s.begin((tx) => fn(make(tx))),
-    close: () => s.end?.({ timeout: 5 }),
+    query: async (text, params) => rows(await tx.unsafe(text, params)),
+    exec: (text) => tx.unsafe(text),
+    transaction: (fn) => tx.savepoint((sp) => fn(inside(sp))),
   });
-  return make(sql);
+  return {
+    kind: "postgres",
+    query: (text, params) => guarded(async (s) => rows(await s.unsafe(text, params)), queryMs),
+    exec: (text) => guarded((s) => s.unsafe(text), queryMs),
+    // Transactions may include a call to another service (Stripe), so they get longer.
+    transaction: (fn) => guarded((s) => s.begin((tx) => fn(inside(tx))), queryMs * 3),
+    close: () => sql.end?.({ timeout: 5 }),
+  };
 }
 
 async function pgliteDriver(dataDir) {
