@@ -1,8 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Circle, ExternalLink, Eye, EyeOff, House, LogOut, Shield } from "lucide-react";
-import { AVAILABILITY, money } from "../shared/catalog.js";
-import { api } from "./api.js";
-import { Freshness } from "./ui.jsx";
+import { ArrowLeft, ArrowRight, Bell, Check, Circle, ExternalLink, Eye, EyeOff, House, ListChecks, LogOut, Search, Shield, Sparkles } from "lucide-react";
+import { AVAILABILITY, isStaff, money } from "../shared/catalog.js";
+import { BENEFITS, benefitText } from "../shared/plans.js";
+import { api, formatDate } from "./api.js";
+import { Freshness, Link } from "./ui.jsx";
 import "./workspace.css";
 import "./account.css";
 
@@ -196,6 +197,16 @@ export function AuthScreen({ mode, token, emailOn = true, onMode, onHome, onSign
 }
 
 /* ------------------------------------------------------ Member account */
+// The member dashboard. Each section has its own address (/account, /account/saved, …) so it can be
+// linked to and the back button works. Saved searches, shortlists and alerts join as they are built.
+const ACCOUNT_SECTIONS = [
+  ["overview", "/account", "Overview"],
+  ["saved", "/account/saved", "Saved"],
+  ["membership", "/account/membership", "Membership"],
+  ["settings", "/account/settings", "Settings"],
+];
+export const accountSection = (route) => ACCOUNT_SECTIONS.find(([, path]) => path === route.replace(/\/+$/, ""))?.[0] || null;
+
 function SavedRow({ image, title, sub, meta, children }) {
   return (
     <li>
@@ -206,9 +217,146 @@ function SavedRow({ image, title, sub, meta, children }) {
   );
 }
 
-export function MemberAccount({ user, saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
+// Where a plan comes from, in words: "Free plan", "Given by the FindIt team until Mar 1, 2027", …
+function planSource(m) {
+  if (m.source === "grant") return m.expiresAt ? `Given by the FindIt team until ${formatDate(m.expiresAt)}` : "Given by the FindIt team, with no end date";
+  return "No payment needed";
+}
+
+// "3 of 10" with a bar, for a benefit the member's plan limits.
+function UsageMeter({ label, used, limit }) {
+  return (
+    <div className="usage">
+      <div className="usage-line"><span>{label}</span><strong>{used} of {limit}</strong></div>
+      <div className="meter" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)}>
+        <span style={{ width: `${Math.min(100, (used / Math.max(limit, 1)) * 100)}%` }} className={used >= limit ? "full" : ""} />
+      </div>
+    </div>
+  );
+}
+
+function OverviewSection({ user, membership, savedCount, savedLoading, onOpen }) {
+  const m = membership.data;
+  return (
+    <>
+      <div className="account-grid">
+        <section className="account-card plan-card" aria-labelledby="plan-heading">
+          <span className="account-overline">Your plan</span>
+          {membership.error ? <p className="form-error" role="alert">We couldn’t load your plan. {membership.error}</p>
+            : !m ? <p role="status">Loading your plan…</p>
+            : <>
+              <h2 id="plan-heading">{m.planName}</h2>
+              <p className="account-muted">{planSource(m)}</p>
+              {!m.limitsOn && !isStaff(user.role) && <p className="plan-beta"><Sparkles size={14} /> During the beta every feature is free to use. Paid plans start at launch.</p>}
+              {isStaff(user.role) && <p className="plan-beta"><Shield size={14} /> Staff accounts aren’t limited by a plan.</p>}
+              <Link className="link-button" href="/account/membership">What your plan includes <ArrowRight size={13} /></Link>
+            </>}
+        </section>
+        <section className="account-card" aria-labelledby="saved-heading">
+          <span className="account-overline">Saved places</span>
+          <h2 id="saved-heading">{savedLoading ? "…" : savedCount}</h2>
+          {m?.limitsOn && typeof m.benefits.favourites === "number"
+            ? <UsageMeter label="Saved apartments and locators" used={savedCount} limit={m.benefits.favourites} />
+            : <p className="account-muted">Apartments and locators you’ve bookmarked.</p>}
+          <div className="account-card-actions">
+            <Link className="link-button" href="/account/saved">See saved places <ArrowRight size={13} /></Link>
+            <button className="link-button" onClick={() => onOpen("/apartments")}>Search apartments</button>
+          </div>
+        </section>
+      </div>
+      <section className="account-card account-coming" aria-labelledby="coming-heading">
+        <h2 id="coming-heading">Coming to your account</h2>
+        <ul>
+          <li><Search size={16} /><span><strong>Saved searches</strong> Keep a search like “2 bedrooms under $1,800 in Montrose” and reopen it in one click.</span></li>
+          <li><Bell size={16} /><span><strong>Email alerts</strong> Hear about new and updated listings that match your saved searches.</span></li>
+          <li><ListChecks size={16} /><span><strong>Shortlists</strong> Group listings with notes and share a link with a client or colleague.</span></li>
+        </ul>
+      </section>
+    </>
+  );
+}
+
+function SavedSection({ saved, savedError, savedLoading, onUnsave, onOpen }) {
+  const { properties, locators } = saved;
+  return (
+    <>
+      {savedError && <p className="form-error" role="alert">We couldn’t load your saved places. {savedError} <button className="link-button" onClick={() => window.location.reload()}>Try again</button></p>}
+      <h2>Saved apartments{savedLoading || savedError ? "" : ` (${properties.length})`}</h2>
+      {savedLoading ? <p role="status">Loading your saved apartments…</p> : savedError && properties.length === 0 ? null : properties.length === 0 ? (
+        <div className="account-empty">
+          <p>You haven't saved any apartments yet. Use the bookmark on a listing to keep it here.</p>
+          <button className="button button-dark" onClick={() => onOpen("/apartments")}>Search apartments</button>
+        </div>
+      ) : (
+        <ul className="saved-list saved-properties">
+          {properties.map((p) => (
+            <SavedRow key={p.id} image={p.photos?.[0]} title={p.name}
+              sub={[p.neighborhood, p.summary?.rent ? `${money(p.summary.rent[0])}+ /mo` : "Price not provided"].filter(Boolean).join(" · ")}
+              meta={<><span className={`avail avail-${p.availability}`}>{AVAILABILITY[p.availability]}</span><Freshness checkedAt={p.availabilityCheckedAt} stale={p.availabilityStale} /></>}>
+              <button className="link-button" onClick={() => onOpen(`/apartments/${encodeURIComponent(p.id)}`)}>View listing</button>
+              <button className="link-button danger" onClick={() => onUnsave("properties", p)}>Remove</button>
+            </SavedRow>
+          ))}
+        </ul>
+      )}
+
+      <h2 className="account-h2-gap">Saved locators{savedLoading || savedError ? "" : ` (${locators.length})`}</h2>
+      {savedLoading ? <p role="status">Loading your saved locators…</p> : savedError && locators.length === 0 ? null : locators.length === 0 ? (
+        <div className="account-empty">
+          <p>You haven't saved any locators yet.</p>
+          <button className="button" onClick={() => onOpen("/locators")}>Find locators</button>
+        </div>
+      ) : (
+        <ul className="saved-list">
+          {locators.map((l) => (
+            <SavedRow key={l.id} image={l.image} title={l.name} sub={`${l.company || "Company not provided"} · ${(l.serviceAreas || []).join(", ")}`}>
+              <button className="link-button" onClick={() => onOpen(`/locators/${encodeURIComponent(l.id)}`)}>View profile</button>
+              {l.listingsUrl && <a className="link-button" href={l.listingsUrl} target="_blank" rel="noopener noreferrer">Listings <ExternalLink size={12} /></a>}
+              <button className="link-button danger" onClick={() => onUnsave("locators", l)}>Remove</button>
+            </SavedRow>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+// Benefits shown on the membership page, in the order a member cares about them.
+const SHOWN_BENEFITS = ["favourites", "savedSearches", "alerts", "shortlists", "shareLinks", "map", "assistantMessages"];
+
+function MembershipSection({ user, membership, onOpen }) {
+  const m = membership.data;
+  if (membership.error) return <p className="form-error" role="alert">We couldn’t load your plan. {membership.error}</p>;
+  if (!m) return <p role="status">Loading your plan…</p>;
+  return (
+    <>
+      <section className="account-card plan-card" aria-labelledby="membership-heading">
+        <span className="account-overline">Current plan</span>
+        <h2 id="membership-heading">{m.planName}</h2>
+        <p className="account-muted">{planSource(m)}</p>
+        {!m.limitsOn && !isStaff(user.role) && <p className="plan-beta"><Sparkles size={14} /> During the beta every feature is free to use, whatever your plan. Paid plans and online payment start at launch.</p>}
+      </section>
+      <h2 className="account-h2-gap">What {m.planName} includes</h2>
+      <div className="table-wrap">
+        <table className="staff-table plan-table">
+          <tbody>
+            {SHOWN_BENEFITS.map((key) => (
+              <tr key={key}><th scope="row">{BENEFITS[key].label}</th><td>{benefitText(m.plan, key)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="account-muted plan-footnote">Some of these features are still being built. Team and Enterprise plans are arranged with the FindIt team.</p>
+      <div className="account-card-actions">
+        <button className="button button-dark" onClick={() => onOpen("/pricing")}>Compare plans</button>
+        <button className="button" onClick={() => onOpen("/contact?topic=Account%20help")}>Ask about Team or Enterprise</button>
+      </div>
+    </>
+  );
+}
+
+function SettingsSection({ user }) {
   const [passwordState, setPasswordState] = useState({ busy: false, error: "", message: "" });
-  useEffect(() => { document.title = "My account · FindIt HTX"; }, []);
   async function changePassword(event) {
     event.preventDefault(); const form = event.currentTarget; const values = Object.fromEntries(new FormData(form));
     if (values.password !== values.confirmPassword) { setPasswordState({ busy: false, error: "The new passwords do not match.", message: "" }); return; }
@@ -216,13 +364,43 @@ export function MemberAccount({ user, saved, savedError = "", savedLoading = fal
     try { const result = await api.changePassword({ currentPassword: values.currentPassword, password: values.password }); form.reset(); setPasswordState({ busy: false, error: "", message: result.message }); }
     catch (error) { setPasswordState({ busy: false, error: error.message, message: "" }); }
   }
-  const { properties, locators } = saved;
+  return (
+    <>
+      <section className="account-card" aria-labelledby="details-heading">
+        <h2 id="details-heading">Your details</h2>
+        <dl className="account-details"><dt>Name</dt><dd>{user.name}</dd><dt>Email</dt><dd>{user.email}</dd></dl>
+      </section>
+      <section className="account-settings" aria-labelledby="password-heading">
+        <h2 id="password-heading">Change password</h2>
+        <form className="auth-form" onSubmit={changePassword}>
+          <PasswordField label="Current password" name="currentPassword" autoComplete="current-password" required />
+          <PasswordField label="New password" rules name="password" autoComplete="new-password" minLength={12} maxLength={200} pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}" title="Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol." required />
+          <PasswordField label="Confirm new password" name="confirmPassword" autoComplete="new-password" minLength={12} maxLength={200} required />
+          {passwordState.error && <p className="form-error" role="alert">{passwordState.error}</p>}
+          {passwordState.message && <p className="form-ok" role="status">{passwordState.message}</p>}
+          <button className="button button-dark" disabled={passwordState.busy} aria-busy={passwordState.busy}>{passwordState.busy ? "Saving…" : "Update password"}</button>
+        </form>
+      </section>
+    </>
+  );
+}
+
+export function MemberAccount({ user, section = "overview", saved, savedError = "", savedLoading = false, onUnsave, onOpen, onHome, onSignOut }) {
+  const [membership, setMembership] = useState({ data: null, error: "" });
+  const title = ACCOUNT_SECTIONS.find(([key]) => key === section)?.[2] || "Overview";
+  useEffect(() => { document.title = `${section === "overview" ? "My account" : title} · FindIt HTX`; }, [section, title]);
+  useEffect(() => {
+    let live = true;
+    api.account().then((r) => live && setMembership({ data: r.membership, error: "" })).catch((e) => live && setMembership({ data: null, error: e.message }));
+    return () => { live = false; };
+  }, [user.id]);
+  const savedCount = saved.properties.length + saved.locators.length;
   return (
     <main className="account-page">
       <header className="workspace-header">
         <Brand onHome={onHome} />
-        <nav className="workspace-nav" aria-label="Account navigation">
-          {user.role === "staff" && <button className="workspace-back" onClick={() => onOpen("/staff")}>Staff console</button>}
+        <nav className="workspace-nav" aria-label="Site">
+          {isStaff(user.role) && <button className="workspace-back" onClick={() => onOpen("/staff")}>Staff console</button>}
           <button className="workspace-back" onClick={() => onOpen("/apartments")}>Apartments</button>
           <button className="workspace-back" onClick={() => onOpen("/locators")}>Locators</button>
           <button className="workspace-back" onClick={onSignOut}><LogOut size={15} /> Sign out</button>
@@ -231,57 +409,15 @@ export function MemberAccount({ user, saved, savedError = "", savedLoading = fal
       <section className="account-main">
         <h1>Hi, {user.name.split(" ")[0]}.</h1>
         <p className="account-sub">Signed in as {user.email}</p>
-        {savedError && <p className="form-error" role="alert">We couldn’t load your saved places. {savedError} <button className="link-button" onClick={() => window.location.reload()}>Try again</button></p>}
-
-        <h2>Saved apartments{savedLoading || savedError ? "" : ` (${properties.length})`}</h2>
-        {savedLoading ? <p role="status">Loading your saved apartments…</p> : savedError && properties.length === 0 ? null : properties.length === 0 ? (
-          <div className="account-empty">
-            <p>You haven't saved any apartments yet. Use the bookmark on a listing to keep it here.</p>
-            <button className="button button-dark" onClick={() => onOpen("/apartments")}>Search apartments</button>
-          </div>
-        ) : (
-          <ul className="saved-list saved-properties">
-            {properties.map((p) => (
-              <SavedRow key={p.id} image={p.photos?.[0]} title={p.name}
-                sub={[p.neighborhood, p.summary?.rent ? `${money(p.summary.rent[0])}+ /mo` : "Price not provided"].filter(Boolean).join(" · ")}
-                meta={<><span className={`avail avail-${p.availability}`}>{AVAILABILITY[p.availability]}</span><Freshness checkedAt={p.availabilityCheckedAt} stale={p.availabilityStale} /></>}>
-                <button className="link-button" onClick={() => onOpen(`/apartments/${encodeURIComponent(p.id)}`)}>View listing</button>
-                <button className="link-button danger" onClick={() => onUnsave("properties", p)}>Remove</button>
-              </SavedRow>
-            ))}
-          </ul>
-        )}
-
-        <h2 className="account-h2-gap">Saved locators{savedLoading || savedError ? "" : ` (${locators.length})`}</h2>
-        {savedLoading ? <p role="status">Loading your saved locators…</p> : savedError && locators.length === 0 ? null : locators.length === 0 ? (
-          <div className="account-empty">
-            <p>You haven't saved any locators yet.</p>
-            <button className="button" onClick={() => onOpen("/locators")}>Find locators</button>
-          </div>
-        ) : (
-          <ul className="saved-list">
-            {locators.map((l) => (
-              <SavedRow key={l.id} image={l.image} title={l.name} sub={`${l.company || "Company not provided"} · ${(l.serviceAreas || []).join(", ")}`}>
-                <button className="link-button" onClick={() => onOpen(`/locators/${encodeURIComponent(l.id)}`)}>View profile</button>
-                {l.listingsUrl && <a className="link-button" href={l.listingsUrl} target="_blank" rel="noopener noreferrer">Listings <ExternalLink size={12} /></a>}
-                <button className="link-button danger" onClick={() => onUnsave("locators", l)}>Remove</button>
-              </SavedRow>
-            ))}
-          </ul>
-        )}
-
-        <section className="account-settings" aria-labelledby="password-heading">
-          <h2 id="password-heading">Change password</h2>
-          <form className="auth-form" onSubmit={changePassword}>
-            <PasswordField label="Current password" name="currentPassword" autoComplete="current-password" required />
-            <PasswordField label="New password" rules name="password" autoComplete="new-password" minLength={12} maxLength={200} pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{12,}" title="Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol." required />
-            <PasswordField label="Confirm new password" name="confirmPassword" autoComplete="new-password" minLength={12} maxLength={200} required />
-            {passwordState.error && <p className="form-error" role="alert">{passwordState.error}</p>}
-            {passwordState.message && <p className="form-ok" role="status">{passwordState.message}</p>}
-            <button className="button button-dark" disabled={passwordState.busy} aria-busy={passwordState.busy}>{passwordState.busy ? "Saving…" : "Update password"}</button>
-          </form>
-        </section>
-        <p className="account-note"><Shield size={14} /> Saved searches, named shortlists and email alerts arrive with memberships in a later release.</p>
+        <nav className="account-tabs" aria-label="Your account">
+          {ACCOUNT_SECTIONS.map(([key, path, label]) => (
+            <Link key={key} href={path} aria-current={key === section ? "page" : undefined}>{label}</Link>
+          ))}
+        </nav>
+        {section === "overview" && <OverviewSection user={user} membership={membership} savedCount={savedCount} savedLoading={savedLoading} onOpen={onOpen} />}
+        {section === "saved" && <SavedSection saved={saved} savedError={savedError} savedLoading={savedLoading} onUnsave={onUnsave} onOpen={onOpen} />}
+        {section === "membership" && <MembershipSection user={user} membership={membership} onOpen={onOpen} />}
+        {section === "settings" && <SettingsSection user={user} />}
       </section>
     </main>
   );

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Lock } from "lucide-react";
-import { AuthScreen, MemberAccount } from "./account.jsx";
+import { AuthScreen, MemberAccount, accountSection } from "./account.jsx";
+import { isStaff } from "../shared/catalog.js";
 import { StaffConsole } from "./staff.jsx";
 import { api } from "./api.js";
 import { ErrorBoundary, Link, Shell, go, pathNow, usePageTitle } from "./ui.jsx";
@@ -67,7 +68,8 @@ function App() {
   const signOut = async () => { try { await api.logout(); } catch { /* already signed out */ } setUser(null); go("/"); };
 
   const params = new URLSearchParams(search);
-  const privateRoute = route === "/account" || route === "/staff";
+  const section = accountSection(route);
+  const privateRoute = !!section || route === "/staff";
   useEffect(() => { if (authReady && privateRoute && !user) go(`/signin?next=${encodeURIComponent(route)}`, { replace: true }); }, [route, authReady, user, privateRoute]);
   if (privateRoute && !authReady) return <main className="page-shell route-page"><p role="status">Checking your account…</p></main>;
   if (privateRoute && !user) return null;
@@ -81,11 +83,11 @@ function App() {
     return <AuthScreen key={`${mode}-${token || ""}`} mode={mode} token={token} emailOn={emailOn}
       onMode={(m) => go(AUTH_PATHS[m] || `/${m}${safeNext ? `?next=${encodeURIComponent(safeNext)}` : ""}`)}
       onHome={() => go("/")}
-      onSignedIn={(u) => { setUser(u); go(safeNext || (u.role === "staff" ? "/staff" : "/account")); }} />;
+      onSignedIn={(u) => { setUser(u); go(safeNext || (isStaff(u.role) ? "/staff" : "/account")); }} />;
   }
-  if (route === "/account") return <MemberAccount user={user} saved={saved} savedError={savedError} savedLoading={savedLoading}
+  if (section) return <MemberAccount user={user} section={section} saved={saved} savedError={savedError} savedLoading={savedLoading}
     onUnsave={(kind, item) => toggleSave(kind, item)} onOpen={go} onHome={() => go("/")} onSignOut={signOut} />;
-  if (route === "/staff" && user.role === "staff") return <StaffConsole user={user} onHome={() => go("/")} onSignOut={signOut} />;
+  if (route === "/staff" && isStaff(user.role)) return <StaffConsole user={user} onHome={() => go("/")} onSignOut={signOut} />;
 
   const shell = (page) => <Shell user={user} count={saved.locators.length + saved.properties.length} signOut={signOut} route={route} notice={notice}>{page}</Shell>;
   const propertyMatch = route.match(/^\/apartments\/([^/]+)\/?$/);

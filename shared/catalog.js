@@ -68,6 +68,9 @@ export const CONTACT_TOPICS = [
   "Something else",
 ];
 
+// Staff and admins both open the staff console; admins will also manage plans, payments and staff.
+export const isStaff = (role) => role === "staff" || role === "admin";
+
 // Availability older than this is flagged to staff and labelled for visitors.
 export const STALE_DAYS = 14;
 export const PAGE_SIZE = 12;

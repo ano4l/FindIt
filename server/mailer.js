@@ -7,20 +7,23 @@ let warned = false;
 // True when real email can be sent. Until then the hosted site runs without confirmation emails.
 export const mailProviderConfigured = () => !!(process.env.RESEND_API_KEY || process.env.SMTP_URL);
 
-export async function sendMail(db, { to, subject, text, replyTo }) {
+// `text` is always sent. `html` is an optional richer version of the same message, and `headers` adds
+// extra email headers (for example List-Unsubscribe on alert emails).
+export async function sendMail(db, { to, subject, text, html, replyTo, headers }) {
   const from = process.env.MAIL_FROM || "FindIt <no-reply@findit.local>";
+  const extra = { ...(html ? { html } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}) };
   if (process.env.RESEND_API_KEY) {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+      body: JSON.stringify({ from, to: [to], subject, text, ...extra, ...(replyTo ? { reply_to: replyTo } : {}) }),
     });
     if (!r.ok) throw new Error(`Resend rejected the email (${r.status}): ${(await r.text()).slice(0, 300)}`);
     return;
   }
   if (process.env.SMTP_URL) {
     const { default: nodemailer } = await import("nodemailer");
-    await nodemailer.createTransport(process.env.SMTP_URL).sendMail({ from, to, subject, text, ...(replyTo ? { replyTo } : {}) });
+    await nodemailer.createTransport(process.env.SMTP_URL).sendMail({ from, to, subject, text, ...extra, ...(replyTo ? { replyTo } : {}) });
     return;
   }
   // On the hosted site a missing provider is a set-up mistake: fail, so the person sees "we couldn't send

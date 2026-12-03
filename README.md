@@ -12,7 +12,9 @@ pnpm dev:server     # API on http://localhost:3001 (creates the database, loads 
 pnpm dev            # React app on http://localhost:5173 (proxies /api and /uploads to the API)
 ```
 
-**The first account becomes the admin** (the staff role, which opens the staff console): the first to confirm its email, or simply the first to sign up while email is switched off (see *Running without email*). Everyone after that is a regular member. On a new database, register yourself before sharing the address with anyone else. `pnpm staff you@example.com 'a-long-password' "Your Name"` adds further staff accounts, or restores access if you lose the admin login.
+**The first account becomes the admin** (which opens the staff console): the first to confirm its email, or simply the first to sign up while email is switched off (see *Running without email*). Everyone after that is a regular member. On a new database, register yourself before sharing the address with anyone else. `pnpm staff you@example.com 'a-long-password' "Your Name"` adds a staff account; add `--admin` to make it an admin, for example to get back in if you lose the admin login. (The first staff account on a site is always an admin.)
+
+`pnpm grant-plan someone@example.com professional 365 "reason"` gives an account a membership plan without an online payment (Team and Enterprise customers, complimentary accounts, demos); leave out the number of days for no end date, and use `none` instead of a plan to end their granted plans.
 
 Without `RESEND_API_KEY`, confirmation and password-reset emails are printed in the API console and listed at `/api/dev/outbox` (development only). Copy the link from there.
 
@@ -63,7 +65,7 @@ How it runs on Vercel:
 
 **Accounts**
 - Sign up with email confirmation (and a way to get a fresh link if it expires or never arrives), sign in/out, forgot/reset password, change password.
-- Roles: visitor, member, staff. The first account to confirm its email becomes the admin (staff); later accounts are members. Accounts carry a `plan` column ready for Milestone 2 subscriptions (nothing reads it yet).
+- Roles: visitor, member, staff, admin. The first account to confirm its email becomes the admin; later accounts are members. Staff and admins both use the staff console.
 
 **Apartment catalogue**
 - Each listing: name, address, neighborhood, ZIP, description, floor plans (beds, baths, size, rent range, available-from date, units), amenities, photos, parking, pet policy, incentives, lease terms, contact details, tour link and an optional linked locator.
@@ -91,11 +93,22 @@ How it runs on Vercel:
 - Numbered SQL migrations in `server/migrations/`, tracked in `schema_migrations`.
 - Backups: see below.
 
+## Milestone 2 so far
+
+The plan is in [`docs/milestone-2-plan.md`](docs/milestone-2-plan.md). Phase 1 (foundations) adds:
+
+- **Membership plans** in `shared/plans.js`: Free plus the five proposed annual plans, with draft prices and limits that the client still has to confirm. A member's plan is the best of the plans staff have granted them (`pnpm grant-plan`), otherwise Free; Stripe subscriptions join this in Phase 2.
+- **Plan limits switch on with payments.** Until `STRIPE_SECRET_KEY` is set, nobody is limited, so beta members aren't held back before they can upgrade. Once it is set, going over a limit returns "upgrade required" (HTTP 402) with the limit and the plans that allow more. Today only saved places (favourites) are limited; later features add their own limits. Staff and admin accounts are never limited, and hitting a limit never deletes anything.
+- **Account dashboard** at `/account` with Overview, Saved, Membership and Settings sections.
+- **Admin role** and **suspended accounts** (a suspended account can't sign in and its sessions stop working; staff tools for this arrive in Phase 6). Sign-in times are recorded.
+- The API is split into modules under `server/routes/`; email wording lives in `server/emails.js`, and the mailer can send HTML and extra headers (needed for alert emails).
+
 ## Backups
 
-- **Every night** (08:00 UTC) the site saves a compressed copy of its data — accounts, listings, locators, favourites, reports and the staff activity log — to the private `findit-backups` bucket in Supabase Storage. Files are named `findit-day-01.json.gz` to `findit-day-31.json.gz` after the day of the month, so each night replaces last month's file and roughly the last 30 days are always there. This works on every Supabase plan and needs `CRON_SECRET` to be set in Vercel. (Vercel only runs cron jobs on the Production deployment.)
+- **Every night** (08:00 UTC) the site saves a compressed copy of its data — accounts, granted plans, listings, locators, favourites, reports, contact messages and the staff activity log — to the private `findit-backups` bucket in Supabase Storage. Files are named `findit-day-01.json.gz` to `findit-day-31.json.gz` after the day of the month, so each night replaces last month's file and roughly the last 30 days are always there. This works on every Supabase plan and needs `CRON_SECRET` to be set in Vercel. (Vercel only runs cron jobs on the Production deployment.)
 - **On demand:** `pnpm backup` writes the same export to `server/backups/` on your computer, e.g. before a risky change.
 - **Restoring:** download a file from the bucket (Supabase → Storage → findit-backups), point `.env` at an empty database, run `pnpm db:setup`, then `pnpm restore path/to/findit-day-17.json.gz`. It refuses to run against a database that already has data.
+- A backup made before the admin role existed (before migration `003`) restores its staff as plain staff with no admin. After restoring one, run `pnpm staff you@example.com 'a-long-password' --admin`.
 - Backup files contain email addresses and password hashes: keep them private. Photos live in the `listing-photos` bucket and aren't part of the backup. Paid Supabase plans also take their own daily database backups.
 
 ## Sample content

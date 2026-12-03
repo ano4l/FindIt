@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -8,6 +8,7 @@ import { openDb, migrate, seedLocators, seedProperties, pruneExpired, exportTabl
 import { createApp } from "./app.js";
 import { hashPassword } from "./security.js";
 import { CONTACT_TOPICS } from "../shared/catalog.js";
+import { PLANS } from "../shared/plans.js";
 
 process.env.NODE_ENV = "test";
 let server, base, db, tmp;
@@ -21,11 +22,12 @@ before(async () => {
 });
 after(async () => { server.close(); await db.close(); rmSync(tmp, { recursive: true, force: true }); });
 
-function client() {
+// `at` points the client at another app instance (for example one with plan limits switched on).
+function client(at) {
   let cookie = "";
   return async (method, path, body, headers = {}) => {
     const raw = Buffer.isBuffer(body);
-    const r = await fetch(base + path, {
+    const r = await fetch((at ?? base) + path, {
       method, headers: { "content-type": "application/json", "x-requested-with": "findit", ...(cookie ? { cookie } : {}), ...headers },
       body: raw ? body : body ? JSON.stringify(body) : undefined,
     });
@@ -346,7 +348,7 @@ test("security basics: malformed cookies, unknown API routes, headers", async ()
 test("migrations and sample data run only once", async () => {
   assert.deepEqual(await migrate(db), [], "nothing left to apply");
   assert.equal(await seedProperties(db), 0, "sample listings aren't added twice");
-  assert.equal((await db.get("select count(*)::int as n from schema_migrations")).n, 2);
+  assert.equal((await db.get("select count(*)::int as n from schema_migrations")).n, 3);
   const rls = await db.all("select relname from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and not relrowsecurity");
   assert.deepEqual(rls, [], "row-level security is on for every table");
 });
@@ -437,7 +439,7 @@ test("the first account to confirm its email becomes the admin; later accounts a
     const first = await confirm(owner, "owner@x.com");
     assert.equal(first.body.firstAdmin, true);
     const login = await owner("POST", "/api/auth/login", { email: "owner@x.com", password: "FirstPass1!Long" });
-    assert.equal(login.body.user.role, "staff");
+    assert.equal(login.body.user.role, "admin");
     assert.equal((await owner("GET", "/api/admin/summary")).status, 200, "the admin can open the staff tools");
     const log = (await owner("GET", "/api/admin/activity")).body.activity;
     assert.ok(log.some((a) => a.action === "admin" && a.targetId === "owner@x.com"), "recorded in the activity log");
@@ -454,7 +456,7 @@ test("the first account to confirm its email becomes the admin; later accounts a
     assert.equal((await late("POST", "/api/auth/reset", { token: await link("late@x.com", /reset-password\?token=(\S+)/), password: "AnotherPass1!Long" })).status, 200);
     assert.deepEqual(await d.all("select email, role, email_verified from users order by id"), [
       { email: "never-confirms@x.com", role: "member", email_verified: true },
-      { email: "owner@x.com", role: "staff", email_verified: true },
+      { email: "owner@x.com", role: "admin", email_verified: true },
       { email: "second@x.com", role: "member", email_verified: true },
       { email: "late@x.com", role: "member", email_verified: true },
     ]);
@@ -464,7 +466,7 @@ test("the first account to confirm its email becomes the admin; later accounts a
     const a = await signUp("race-a@x.com"), b = await signUp("race-b@x.com");
     const both = await Promise.all([confirm(a, "race-a@x.com"), confirm(b, "race-b@x.com")]);
     assert.equal(both.filter((r) => r.body.firstAdmin).length, 1);
-    assert.equal((await d.get("select count(*)::int as n from users where role = 'staff'")).n, 1);
+    assert.equal((await d.get("select count(*)::int as n from users where role = 'admin'")).n, 1);
   } finally { srv.close(); await d.close(); }
 });
 
@@ -538,6 +540,12 @@ test("email: enquiries are replyable, and the hosted site fails loudly without a
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(sent.length, 1);
     assert.equal(sent[0].reply_to, "rita@example.com", "replying goes to the person who wrote, not the no-reply address");
+    // Richer emails (alerts, later) can carry an HTML version and extra headers such as one-click unsubscribe.
+    const { sendMail } = await import("./mailer.js");
+    await sendMail(db, { to: "a@example.com", subject: "s", text: "t", html: "<p>t</p>", headers: { "List-Unsubscribe": "<https://example.com/u>" } });
+    assert.equal(sent[1].text, "t");
+    assert.equal(sent[1].html, "<p>t</p>");
+    assert.deepEqual(sent[1].headers, { "List-Unsubscribe": "<https://example.com/u>" });
   } finally { globalThis.fetch = realFetch; delete process.env.RESEND_API_KEY; }
 
   const { sendMail } = await import("./mailer.js");
@@ -566,7 +574,7 @@ test("without an email provider: accounts work straight away, the first one is t
     assert.equal((await owner("GET", "/api/auth/me")).body.emailOn, false);
     const first = await owner("POST", "/api/auth/signup", { name: "Olive Owner", email: "owner@x.com", password: "OwnerPass1!Long" });
     assert.equal(first.status, 201);
-    assert.equal(first.body.user.role, "staff", "the first account is the admin");
+    assert.equal(first.body.user.role, "admin", "the first account is the admin");
     assert.equal(first.body.firstAdmin, true);
     assert.equal((await owner("GET", "/api/auth/me")).body.user.email, "owner@x.com", "signed in without confirming anything");
     const summary = await owner("GET", "/api/admin/summary");
@@ -583,7 +591,7 @@ test("without an email provider: accounts work straight away, the first one is t
     const again = await visitor()("POST", "/api/auth/signup", { name: "Not Olive", email: "owner@x.com", password: "StrangerPass1!Long" });
     assert.equal(again.status, 409);
     assert.equal((await visitor()("POST", "/api/auth/login", { email: "owner@x.com", password: "StrangerPass1!Long" })).status, 401);
-    assert.equal((await visitor()("POST", "/api/auth/login", { email: "owner@x.com", password: "OwnerPass1!Long" })).body.user.role, "staff");
+    assert.equal((await visitor()("POST", "/api/auth/login", { email: "owner@x.com", password: "OwnerPass1!Long" })).body.user.role, "admin");
 
     // The unconfirmed leftover account can sign in now, as a member (an admin already exists).
     const left = await visitor()("POST", "/api/auth/login", { email: "leftover@x.com", password: "LeftoverPass1!Long" });
@@ -604,4 +612,108 @@ test("without an email provider: accounts work straight away, the first one is t
     assert.equal(inbox[0].email, "rita@x.com");
     assert.equal((await d.get("select count(*)::int as n from outbox")).n, 0);
   } finally { srv.close(); await d.close(); }
+});
+
+test("plans: limits switch on with payments, grants raise them, staff are never limited", async () => {
+  await db.run("delete from rate_limits"); // earlier tests use up the sign-in allowance
+  // A second app on the same database with plan limits on, as they will be once payments are set up.
+  const srv = createApp(db, { distDir: "/nonexistent", uploadsDir: join(tmp, "uploads"), planLimits: true }).listen(0);
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const email = "limits@example.com";
+    await member(email); // signed up and confirmed through the main app
+    const m = client(url);
+    await m("POST", "/api/auth/login", { email, password: "MemberPass1!Long" });
+    const start = (await m("GET", "/api/account")).body;
+    assert.equal(start.user.email, email);
+    assert.deepEqual([start.membership.plan, start.membership.source, start.membership.limitsOn, start.membership.usage.favourites], ["free", "free", true, 0]);
+
+    const free = PLANS.free.benefits.favourites;
+    const items = [
+      ...(await db.all("select id from properties where status = 'published' order by id")).map((r) => ["properties", r.id]),
+      ...(await db.all("select id from locators where status = 'published' order by id")).map((r) => ["locators", r.id]),
+    ];
+    assert.ok(items.length > free + 1, "enough published places to go over the Free limit");
+    for (const [kind, id] of items.slice(0, free)) assert.equal((await m("PUT", `/api/favourites/${kind}/${id}`)).status, 200);
+    const [firstKind, firstId] = items[0], [nextKind, nextId] = items[free];
+    assert.equal((await m("PUT", `/api/favourites/${firstKind}/${firstId}`)).status, 200, "saving something already saved still works");
+
+    const full = await m("PUT", `/api/favourites/${nextKind}/${nextId}`);
+    assert.equal(full.status, 402);
+    assert.equal(full.body.code, "upgrade_required");
+    assert.deepEqual([full.body.feature, full.body.limit, full.body.plan], ["favourites", free, "free"]);
+    assert.ok(full.body.upgradeTo.includes("starter"));
+    assert.match(full.body.error, /Free plan includes 10 saved places/);
+
+    // Removing one makes room again; nothing was deleted by hitting the limit.
+    assert.equal((await m("DELETE", `/api/favourites/${firstKind}/${firstId}`)).status, 200);
+    assert.equal((await m("PUT", `/api/favourites/${nextKind}/${nextId}`)).status, 200);
+    assert.equal((await m("PUT", `/api/favourites/${firstKind}/${firstId}`)).status, 402);
+
+    // A saved listing that staff have since hidden doesn't count against the plan.
+    const [, hiddenId] = items[1];
+    await db.run("update properties set status = 'hidden' where id = ?", hiddenId);
+    assert.equal((await m("GET", "/api/account")).body.membership.usage.favourites, free - 1);
+    await db.run("update properties set status = 'published' where id = ?", hiddenId);
+
+    // Plans granted by staff lift the limit. Expired and ended grants don't count; the best active one wins.
+    const uid = (await db.get("select id from users where email = ?", email)).id;
+    await db.run("insert into plan_grants (user_id, plan, expires_at) values (?, 'enterprise', now() - interval '1 day')", uid);
+    await db.run("insert into plan_grants (user_id, plan, revoked_at) values (?, 'enterprise', now())", uid);
+    assert.equal((await m("PUT", `/api/favourites/${firstKind}/${firstId}`)).status, 402);
+    await db.run("insert into plan_grants (user_id, plan, expires_at) values (?, 'starter', now() + interval '30 days')", uid);
+    await db.run("insert into plan_grants (user_id, plan) values (?, 'professional')", uid);
+    const granted = (await m("GET", "/api/account")).body.membership;
+    assert.deepEqual([granted.plan, granted.planName, granted.source, granted.benefits.favourites], ["professional", "Professional", "grant", null]);
+    assert.equal((await m("PUT", `/api/favourites/${firstKind}/${firstId}`)).status, 200);
+
+    // Staff accounts are never limited.
+    const s = client(url);
+    await s("POST", "/api/auth/login", { email: "staff@x.com", password: "staffpass1" });
+    assert.equal((await s("GET", "/api/account")).body.membership.limitsOn, false);
+    for (const [kind, id] of items.slice(0, free + 1)) assert.equal((await s("PUT", `/api/favourites/${kind}/${id}`)).status, 200);
+  } finally { srv.close(); }
+
+  // Without payments set up (the main app here), nobody is limited.
+  const open = await member("nolimits@example.com");
+  assert.equal((await open("GET", "/api/account")).body.membership.limitsOn, false);
+  const places = await db.all("select id from properties where status = 'published' order by id limit ?", PLANS.free.benefits.favourites + 1);
+  for (const { id } of places) assert.equal((await open("PUT", `/api/favourites/properties/${id}`)).status, 200);
+  assert.equal((await client()("GET", "/api/account")).status, 401);
+});
+
+test("accounts: staff become admins on upgrade, suspended accounts are locked out, sign-ins are recorded", async () => {
+  await db.run("delete from rate_limits");
+  // A database as it was before migration 003, with a staff account and a member.
+  const d = await openDb("memory");
+  try {
+    for (const f of ["001_initial.sql", "002_contact_messages.sql"]) await d.exec(readFileSync(new URL(`./migrations/${f}`, import.meta.url), "utf8"));
+    await d.exec(`create table schema_migrations (name text primary key, applied_at timestamptz not null default now());
+      insert into schema_migrations (name) values ('001_initial.sql'), ('002_contact_messages.sql');`);
+    await d.run(`insert into users (email, name, password_hash, role, email_verified) values
+      ('old-staff@x.com', 'Old Staff', 'x', 'staff', true), ('old-member@x.com', 'Old Member', 'x', 'member', true)`);
+    assert.deepEqual(await migrate(d), ["003_roles_and_plans.sql"]);
+    assert.deepEqual(await d.all("select email, role, status from users order by id"), [
+      { email: "old-staff@x.com", role: "admin", status: "active" },
+      { email: "old-member@x.com", role: "member", status: "active" },
+    ], "existing staff keep full access as admins");
+    await assert.rejects(d.run("update users set role = 'owner' where email = 'old-member@x.com'"), "unknown roles are refused");
+  } finally { await d.close(); }
+
+  // Plain staff (not only admins) open the staff tools.
+  assert.equal((await db.get("select role from users where email = 'staff@x.com'")).role, "staff");
+  assert.equal((await (await staff())("GET", "/api/admin/summary")).status, 200);
+
+  const email = "suspend-me@example.com";
+  const m = await member(email);
+  assert.ok((await db.get("select last_login_at from users where email = ?", email)).last_login_at, "the sign-in time is recorded");
+  await db.run("update users set status = 'suspended' where email = ?", email);
+  assert.equal((await m("GET", "/api/auth/me")).body.user, null, "open sessions stop working");
+  assert.equal((await m("GET", "/api/favourites")).status, 401);
+  assert.equal((await client()("POST", "/api/auth/login", { email, password: "WrongPass1!Long" })).status, 401, "a wrong password doesn't reveal the suspension");
+  const blocked = await client()("POST", "/api/auth/login", { email, password: "MemberPass1!Long" });
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.body.code, "account_suspended");
+  await db.run("update users set status = 'active' where email = ?", email);
+  assert.equal((await client()("POST", "/api/auth/login", { email, password: "MemberPass1!Long" })).status, 200);
 });

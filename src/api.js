@@ -52,6 +52,7 @@ export const api = {
   locator: (lid) => call("GET", `/locators/${id(lid)}`),
   report: (lid, b) => call("POST", `/locators/${id(lid)}/report`, b),
 
+  account: () => call("GET", "/account"),
   favourites: () => call("GET", "/favourites"),
   save: (kind, fid) => call("PUT", `/favourites/${kind}/${id(fid)}`, {}),
   unsave: (kind, fid) => call("DELETE", `/favourites/${kind}/${id(fid)}`),

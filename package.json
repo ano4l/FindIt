@@ -12,6 +12,7 @@
     "start": "NODE_ENV=production node server/index.js",
     "staff": "node --env-file-if-exists=.env server/create-staff.js",
     "set-password": "node --env-file-if-exists=.env server/set-password.js",
+    "grant-plan": "node --env-file-if-exists=.env server/grant-plan.js",
     "backup": "node --env-file-if-exists=.env server/backup.js",
     "db:setup": "node --env-file-if-exists=.env server/setup.js",
     "db:seed": "node --env-file-if-exists=.env server/seed.js",
