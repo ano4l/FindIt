@@ -90,7 +90,8 @@ export async function openDb(url = process.env.DATABASE_URL) {
 
 // The tables worth keeping, in the order they must be restored (a row's references come first).
 // Sessions, email links, rate limits and the mail log are left out: they are short-lived.
-export const BACKUP_TABLES = ["users", "locators", "properties", "favourites", "property_favourites", "reports", "contact_messages", "audit_log", "plan_grants", "subscriptions", "invoices"];
+export const BACKUP_TABLES = ["users", "locators", "properties", "favourites", "property_favourites", "reports", "contact_messages", "audit_log", "plan_grants", "subscriptions", "invoices",
+  "saved_searches", "shortlists", "shortlist_items", "share_links"];
 
 // Reads every backed-up table at one moment in time, so rows never point at something the copy lacks.
 export function exportTables(db) {
@@ -154,6 +155,7 @@ export async function pruneExpired(db) {
     rateLimits: await n("delete from rate_limits where window_start < now() - interval '1 day'"),
     outbox: await n("delete from outbox where created_at < now() - interval '30 days'"),
     stripeEvents: await n("delete from stripe_events where received_at < now() - interval '90 days'"),
+    shareLinks: await n("delete from share_links where expires_at < now() - interval '90 days' or revoked_at < now() - interval '90 days'"),
   };
 }
 

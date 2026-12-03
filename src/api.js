@@ -54,6 +54,28 @@ export const api = {
   report: (lid, b) => call("POST", `/locators/${id(lid)}/report`, b),
 
   account: () => call("GET", "/account"),
+  deleteAccount: (password) => call("POST", "/account/delete", { password }),
+  searches: {
+    list: () => call("GET", "/saved-searches"),
+    create: (query, name) => call("POST", "/saved-searches", { query, name }),
+    update: (sid, b) => call("PATCH", `/saved-searches/${sid}`, b),
+    opened: (sid) => call("POST", `/saved-searches/${sid}/opened`, {}),
+    remove: (sid) => call("DELETE", `/saved-searches/${sid}`),
+  },
+  recent: { list: () => call("GET", "/recent"), clear: () => call("DELETE", "/recent") },
+  shortlists: {
+    list: () => call("GET", "/shortlists"),
+    create: (name) => call("POST", "/shortlists", { name }),
+    get: (sid) => call("GET", `/shortlists/${sid}`),
+    rename: (sid, name) => call("PATCH", `/shortlists/${sid}`, { name }),
+    remove: (sid) => call("DELETE", `/shortlists/${sid}`),
+    saveItem: (sid, pid, b) => call("PUT", `/shortlists/${sid}/items/${id(pid)}`, b),
+    removeItem: (sid, pid) => call("DELETE", `/shortlists/${sid}/items/${id(pid)}`),
+    order: (sid, propertyIds) => call("POST", `/shortlists/${sid}/order`, { propertyIds }),
+    share: (sid, b) => call("POST", `/shortlists/${sid}/links`, b),
+    revoke: (sid, linkId) => call("DELETE", `/shortlists/${sid}/links/${linkId}`),
+  },
+  shared: (token) => call("GET", `/shared/${id(token)}`),
   billing: {
     checkout: (plan) => call("POST", "/billing/checkout", { plan }),
     confirm: (sessionId) => call("POST", "/billing/checkout/confirm", { sessionId }),

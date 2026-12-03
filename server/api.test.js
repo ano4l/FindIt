@@ -374,7 +374,7 @@ test("scheduled clean-up needs the cron secret and removes expired rows", async 
     assert.equal(r.status, 200);
     assert.ok((await r.json()).removed.sessions >= 1);
     assert.equal(await db.get("select 1 from sessions where token_hash = 'expired-session'"), undefined);
-    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox", "stripeEvents"]);
+    assert.deepEqual(Object.keys(await pruneExpired(db)), ["sessions", "tokens", "rateLimits", "outbox", "stripeEvents", "shareLinks"]);
   } finally { delete process.env.CRON_SECRET; }
 });
 
@@ -692,7 +692,9 @@ test("accounts: staff become admins on upgrade, suspended accounts are locked ou
       insert into schema_migrations (name) values ('001_initial.sql'), ('002_contact_messages.sql');`);
     await d.run(`insert into users (email, name, password_hash, role, email_verified) values
       ('old-staff@x.com', 'Old Staff', 'x', 'staff', true), ('old-member@x.com', 'Old Member', 'x', 'member', true)`);
-    assert.deepEqual(await migrate(d), ["003_roles_and_plans.sql", "004_billing.sql"]);
+    const later = readdirSync(new URL("./migrations/", import.meta.url)).filter((f) => f.endsWith(".sql") && f >= "003").sort();
+    assert.equal(later[0], "003_roles_and_plans.sql");
+    assert.deepEqual(await migrate(d), later);
     assert.deepEqual(await d.all("select email, role, status from users order by id"), [
       { email: "old-staff@x.com", role: "admin", status: "active" },
       { email: "old-member@x.com", role: "member", status: "active" },

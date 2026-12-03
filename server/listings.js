@@ -261,6 +261,40 @@ export function searchProperties(rows, f, today = nowIso().slice(0, 10)) {
   return out.sort(sorters[f.sort] || sorters.recommended);
 }
 
+/* ------------------------------------------------------ Saved searches */
+// Filters from a query string such as "?beds=2&maxRent=1800", cleaned the same way as the Apartments page.
+export const filtersFromQuery = (query) => propertyFilters(Object.fromEntries(new URLSearchParams(String(query ?? "").replace(/^\?/, ""))));
+
+// One canonical way to write a search, so the same filters always give the same saved search.
+export function searchQuery(f) {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  for (const k of ["beds", "baths", "minRent", "maxRent"]) if (f[k] !== null) p.set(k, String(f[k]));
+  if (f.moveIn) p.set("moveIn", f.moveIn);
+  if (f.availability) p.set("availability", f.availability);
+  if (f.amenities.length) p.set("amenities", [...new Set(f.amenities)].sort().join(","));
+  if (f.pets) p.set("pets", f.pets);
+  if (f.sort !== "recommended") p.set("sort", f.sort);
+  return p.toString();
+}
+
+// A readable name for a search: "2 bd · Under $1,800 · Montrose".
+const usd0 = (n) => `$${Number(n).toLocaleString("en-US")}`;
+export function searchName(f) {
+  const parts = [];
+  if (f.beds !== null) parts.push(f.beds === 0 ? "Studio" : f.beds >= 3 ? "3+ bd" : `${f.beds} bd`);
+  if (f.baths !== null) parts.push(`${f.baths}+ ba`);
+  if (f.minRent !== null && f.maxRent !== null) parts.push(`${usd0(f.minRent)}–${usd0(f.maxRent)}`);
+  else if (f.maxRent !== null) parts.push(`Under ${usd0(f.maxRent)}`);
+  else if (f.minRent !== null) parts.push(`From ${usd0(f.minRent)}`);
+  if (f.q) parts.push(f.q.replace(/\b[a-z]/g, (c) => c.toUpperCase()));
+  if (f.moveIn) parts.push(`Move in by ${new Date(`${f.moveIn}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`);
+  if (f.availability) parts.push(f.availability === "available" ? "Available now" : "Available now or soon");
+  if (f.pets) parts.push(f.pets === "dogs" ? "Dogs OK" : "Cats OK");
+  if (f.amenities.length) parts.push(f.amenities.length > 2 ? `${f.amenities.slice(0, 2).join(", ")} +${f.amenities.length - 2}` : f.amenities.join(", "));
+  return (parts.length ? parts.join(" · ") : "All Houston apartments").slice(0, 80);
+}
+
 /* ------------------------------------------------------------- Uploads */
 export function imageType(buf) {
   if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
