@@ -269,7 +269,6 @@ p.empty-state { min-height: 140px; margin: 28px 0 0; color: var(--text-2); font-
 .search-panel { gap: 14px; padding: var(--s-5); border-color: rgba(16, 37, 60, 0.06); border-radius: var(--r-lg); box-shadow: var(--shadow-3); }
 .search-button { height: auto; min-height: var(--control-h); font-size: 14px; }
 .prop-search-panel .search-button { min-width: 190px; }
-.locator-search-panel { grid-template-columns: 1.35fr 1fr auto; }
 .directory > .locator-search-panel { margin-top: 28px; box-shadow: var(--shadow-2); }
 /* The mint band starts behind the search panel, so the panel sits across both sections. */
 .trust-band { margin-top: -44px; padding-top: 44px; }
@@ -385,6 +384,11 @@ p.empty-state { min-height: 140px; margin: 28px 0 0; color: var(--text-2); font-
 
 /* ---------- Listing detail ---------- */
 .back-link { margin-bottom: var(--s-4); min-height: 28px; border-radius: 4px; }
+/* Directory: when nobody lists the place searched for, a note introduces the wider list. */
+.wider-note { margin: 0 0 18px; padding: 11px 16px; border-left: 3px solid var(--teal); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: #eaf5f1; color: #2f4f52; font-size: 14.5px; line-height: 1.5; }
+.directory-aside { margin: var(--s-7) 0 0; color: var(--text-2); font-size: 14.5px; }
+.directory-aside .text-link, .results-help .text-link { display: inline-flex; align-items: center; }
+.results-help { margin: var(--s-2) 0 0; color: var(--text-2); font-size: 14.5px; }
 .sample-banner { margin: 0 0 18px; padding: 11px 16px; border-left: 3px solid var(--teal); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: #eaf5f1; color: #2f4f52; font-size: 14px; line-height: 1.5; }
 .property-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--s-5); margin-bottom: var(--s-6); }
 .property-head h1 { margin: var(--s-3) 0 var(--s-2); font: 800 clamp(1.9rem, 4.6vw, 3rem)/1.08 Manrope, sans-serif; letter-spacing: -0.04em; color: var(--navy); text-wrap: balance; }
@@ -505,6 +509,9 @@ a:hover > .email-domain { text-decoration: underline; }
 .profile-row a { color: #0f5f73; font-weight: 600; overflow-wrap: anywhere; }
 .profile-row a:hover { text-decoration: underline; }
 .profile-contact { border-bottom: 1px solid var(--line); }
+/* Getting in touch comes straight after the introduction: it is what most visitors open a profile for. */
+.profile-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 22px; }
+.profile-actions .button { gap: 8px; }
 .profile-page-grid > div > .provenance { margin: 14px 0 20px; }
 .profile-listings-section { max-width: 1040px; margin: var(--s-9) auto 0; }
 .profile-listings-section h2 { margin: 0; font: 800 24px/1.25 Manrope, sans-serif; letter-spacing: -0.02em; color: var(--navy); }
@@ -1136,8 +1143,8 @@ html:has(.staff-page) { background: #f4f6f3; scrollbar-gutter: stable; }
   .prop-grid, .locator-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .info-page:has(.info-columns) .info-callout { grid-template-columns: 1fr; }
   /* Tablet: the location field takes the first row of the search panel. */
-  .prop-search-panel { grid-template-columns: 1fr 1fr auto; }
-  .prop-search-panel .location-field { grid-column: 1 / -1; }
+  .prop-search-panel, .locator-search-panel { grid-template-columns: 1fr 1fr auto; }
+  .prop-search-panel .location-field, .locator-search-panel .location-field { grid-column: 1 / -1; }
   /* Staff tables scroll sideways inside their own frame, so rows can keep a comfortable shape. */
   .staff-table td.row-actions { white-space: nowrap; }
   .staff-table td.row-actions > * { margin-bottom: 0; }

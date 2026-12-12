@@ -59,6 +59,19 @@ test("public locator search: filters, ZIP, empty result", async () => {
   assert.deepEqual(profile.body.properties.map((p) => p.id).sort(), ["main-street-tower", "montrose-gardens"], "locator profile lists linked apartments");
 });
 
+test("locator search by language, and the choices the search form offers", async () => {
+  const c = client();
+  const spanish = (await c("GET", "/api/locators?language=spanish")).body.locators;
+  assert.deepEqual(spanish.map((l) => l.id).sort(), ["alexis-ramirez", "brianna-taylor"], "language matches whatever the case");
+  assert.equal((await c("GET", "/api/locators?language=Spanish&specialty=Luxury")).body.locators.length, 1, "combines with specialty");
+  assert.equal((await c("GET", "/api/locators?language=Klingon")).body.locators.length, 0);
+  const { choices } = (await c("GET", "/api/locators?q=nowhere-zzz")).body;
+  assert.deepEqual(choices.languages, ["English", "Spanish"], "choices come from every published locator, not just the matches");
+  assert.ok(choices.specialties.includes("Mid-range") && choices.specialties.includes("Luxury"));
+  assert.deepEqual(choices.specialties, [...choices.specialties].sort((a, b) => a.localeCompare(b)), "sorted");
+  assert.equal(new Set(choices.specialties.map((s) => s.toLowerCase())).size, choices.specialties.length, "no duplicates");
+});
+
 test("property search: location, beds, baths, price, move-in, availability, amenities, pets, sort, paging", async () => {
   const c = client();
   const all = await c("GET", "/api/properties");

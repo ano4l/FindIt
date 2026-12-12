@@ -59,8 +59,11 @@ export const LOCATOR_REPORT_REASONS = [
   "Other",
 ];
 
+// A renter asking FindIt to put them in touch with a locator (offered on profiles without contact details).
+export const LOCATOR_HELP_TOPIC = "Help finding a locator";
 export const CONTACT_TOPICS = [
   "General question",
+  LOCATOR_HELP_TOPIC,
   "Account help",
   "Billing and membership",
   "Team or Enterprise plan",

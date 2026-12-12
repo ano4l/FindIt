@@ -208,7 +208,7 @@ test("a provider applies, staff approve, the provider adds a listing, staff revi
 
   // It's public, with the provider as its source; an availability change by the provider is live at once.
   await page.goto(`/apartments?q=${encodeURIComponent(listing)}`);
-  await page.getByRole("link", { name: listing }).first().click();
+  await page.getByRole("link", { name: listing, exact: true }).first().click();
   await expect(page.getByRole("heading", { name: listing })).toBeVisible();
   await expect(page.getByText(`Provider: ${company}`)).toBeVisible();
   await page.goto("/provider");

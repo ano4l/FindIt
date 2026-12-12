@@ -1,6 +1,6 @@
 # FindIt HTX
 
-Houston rental-apartment search plus a directory of local apartment locators. This is the **Milestone 1 private beta**: a React front end and a Node/Express API, hosted on **Vercel**, with **Supabase** (Postgres and photo storage) and **Resend** (email).
+A directory of Houston apartment locators, which is what most visitors come for, plus a rental-apartment search for renters who would rather look on their own. This is the **Milestone 1 private beta**: a React front end and a Node/Express API, hosted on **Vercel**, with **Supabase** (Postgres and photo storage) and **Resend** (email).
 
 ## Run locally
 
@@ -109,12 +109,18 @@ How it runs on Vercel:
 ## What Milestone 1 includes
 
 **Website and pages**
-- Home, Apartments (search), listing pages, Locators directory and profiles, How it works, For owners & managers, For locators, Pricing (beta, no payments), Contact (with topics), Privacy and Terms. All pages work on phones.
+- Home (led by the locator search and directory), Find a locator (directory) and profiles, Apartments (search) and listing pages, How it works, For owners & managers, For locators, Pricing (beta, no payments), Contact (with topics), Privacy and Terms. All pages work on phones.
 - Clear loading, empty, “not provided” and error states throughout.
 
 **Accounts**
 - Sign up with email confirmation (and a way to get a fresh link if it expires or never arrives), sign in/out, forgot/reset password, change password.
 - Roles: visitor, member, staff, admin. The first account to confirm its email becomes the admin; later accounts are members. Staff and admins both use the staff console.
+
+**Locator directory** (the main part of the site)
+- Search by neighborhood, city or ZIP code, specialty and language; the specialty and language choices list only what published locators offer. When nobody lists the place searched for by name, the directory says so and shows the locators who match the other choices instead of an empty page.
+- Each profile: company, main area and travel radius, areas and ZIP codes served, specialties, languages, experience, typical response time, contact details, a link to their own listings, the apartments they work with on FindIt, its source and last-updated date.
+- Getting in touch comes first on a profile: Email and Call buttons, or, when a profile has no contact details, “Ask FindIt to put you in touch”, which opens the contact form with the topic “Help finding a locator” and the locator named (it arrives in the staff console’s Messages).
+- Apartment pages point to the linked locator, or to a locator search for the listing’s neighborhood.
 
 **Apartment catalogue**
 - Each listing: name, address, neighborhood, ZIP, description, floor plans (beds, baths, size, rent range, available-from date, units), amenities, photos, parking, pet policy, incentives, lease terms, contact details, tour link and an optional linked locator.
@@ -126,7 +132,7 @@ How it runs on Vercel:
 - Sort by recommended, price (using the cheapest matching plan), recently checked or size. Paged results, removable filter chips, shareable URLs.
 
 **Members**
-- Save apartments and locators to their account (bookmark on cards and pages).
+- Save locators and apartments to their account (bookmark on cards and pages).
 - Report a problem on any listing or locator profile (signed in or not).
 
 **Staff console**

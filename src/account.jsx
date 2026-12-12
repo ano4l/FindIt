@@ -129,7 +129,7 @@ export function AuthScreen({ mode, token, emailOn = true, next = null, onMode, o
   }
 
   const copy = {
-    signin: ["WELCOME BACK", "Sign in to FindIt", "Save apartments and locators, and pick up where you left off."],
+    signin: ["WELCOME BACK", "Sign in to FindIt", "Save locators and apartments, and pick up where you left off."],
     signup: ["CREATE YOUR ACCOUNT", "Join FindIt", emailOn
       ? "Free to join. We'll email you a link to confirm your address. Enter your first and last name and create a strong password."
       : "Free to join. Enter your first and last name and create a strong password."],
@@ -270,8 +270,8 @@ function OverviewSection({ user, membership, savedCount, savedLoading, onOpen })
           <span className="account-overline">Saved places</span>
           <h2 id="saved-heading">{savedLoading ? "…" : savedCount}</h2>
           {m?.limitsOn && typeof m.benefits.favourites === "number"
-            ? <UsageMeter label="Saved apartments and locators" used={savedCount} limit={m.benefits.favourites} />
-            : <p className="account-muted">Apartments and locators you’ve bookmarked.</p>}
+            ? <UsageMeter label="Saved locators and apartments" used={savedCount} limit={m.benefits.favourites} />
+            : <p className="account-muted">Locators and apartments you’ve bookmarked.</p>}
           <div className="account-card-actions">
             <Link className="link-button" href="/account/saved">See saved places <ArrowRight size={13} /></Link>
             <button className="link-button" onClick={() => onOpen("/apartments")}>Search apartments</button>
@@ -300,11 +300,28 @@ function SavedSection({ saved, savedError, savedLoading, onUnsave, onOpen }) {
   return (
     <>
       {savedError && <p className="form-error" role="alert">We couldn’t load your saved places. {savedError} <button className="link-button" onClick={() => window.location.reload()}>Try again</button></p>}
-      <h2>Saved apartments{savedLoading || savedError ? "" : ` (${properties.length})`}</h2>
+      <h2>Saved locators{savedLoading || savedError ? "" : ` (${locators.length})`}</h2>
+      {savedLoading ? <p role="status">Loading your saved locators…</p> : savedError && locators.length === 0 ? null : locators.length === 0 ? (
+        <div className="account-empty">
+          <p>You haven't saved any locators yet. Use the bookmark on a profile to keep it here.</p>
+          <button className="button button-dark" onClick={() => onOpen("/locators")}>Find a locator</button>
+        </div>
+      ) : (
+        <ul className="saved-list">
+          {locators.map((l) => (
+            <SavedRow key={l.id} image={l.image} title={l.name} sub={`${l.company || "Company not provided"} · ${(l.serviceAreas || []).join(", ")}`}>
+              <button className="link-button" onClick={() => onOpen(`/locators/${encodeURIComponent(l.id)}`)}>View profile</button>
+              {l.listingsUrl && <a className="link-button" href={l.listingsUrl} target="_blank" rel="noopener noreferrer">Listings <ExternalLink size={12} /></a>}
+              <button className="link-button danger" onClick={() => onUnsave("locators", l)}>Remove</button>
+            </SavedRow>
+          ))}
+        </ul>
+      )}
+      <h2 className="account-h2-gap">Saved apartments{savedLoading || savedError ? "" : ` (${properties.length})`}</h2>
       {savedLoading ? <p role="status">Loading your saved apartments…</p> : savedError && properties.length === 0 ? null : properties.length === 0 ? (
         <div className="account-empty">
           <p>You haven't saved any apartments yet. Use the bookmark on a listing to keep it here.</p>
-          <button className="button button-dark" onClick={() => onOpen("/apartments")}>Search apartments</button>
+          <button className="button" onClick={() => onOpen("/apartments")}>Browse apartments</button>
         </div>
       ) : (
         <ul className="saved-list saved-properties">
@@ -319,23 +336,6 @@ function SavedSection({ saved, savedError, savedLoading, onUnsave, onOpen }) {
         </ul>
       )}
 
-      <h2 className="account-h2-gap">Saved locators{savedLoading || savedError ? "" : ` (${locators.length})`}</h2>
-      {savedLoading ? <p role="status">Loading your saved locators…</p> : savedError && locators.length === 0 ? null : locators.length === 0 ? (
-        <div className="account-empty">
-          <p>You haven't saved any locators yet.</p>
-          <button className="button" onClick={() => onOpen("/locators")}>Find locators</button>
-        </div>
-      ) : (
-        <ul className="saved-list">
-          {locators.map((l) => (
-            <SavedRow key={l.id} image={l.image} title={l.name} sub={`${l.company || "Company not provided"} · ${(l.serviceAreas || []).join(", ")}`}>
-              <button className="link-button" onClick={() => onOpen(`/locators/${encodeURIComponent(l.id)}`)}>View profile</button>
-              {l.listingsUrl && <a className="link-button" href={l.listingsUrl} target="_blank" rel="noopener noreferrer">Listings <ExternalLink size={12} /></a>}
-              <button className="link-button danger" onClick={() => onUnsave("locators", l)}>Remove</button>
-            </SavedRow>
-          ))}
-        </ul>
-      )}
     </>
   );
 }
