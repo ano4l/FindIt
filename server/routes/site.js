@@ -2,7 +2,7 @@
 // errors reported by people's browsers.
 import { clean } from "../http.js";
 
-const PAGES = ["/", "/apartments", "/locators", "/how-it-works", "/pricing", "/for-owners", "/for-locators", "/contact", "/privacy", "/terms"];
+const PAGES = ["/", "/locators", "/apartments", "/how-it-works", "/pricing", "/for-owners", "/for-locators", "/contact", "/privacy", "/terms"];
 // The page a browser error happened on, without anything secret: no query string (reset and confirm
 // tokens live there) and no share-link token (which is part of the path).
 export const scrubPath = (p) => String(p || "").split("?")[0].split("#")[0].replace(/^\/s\/[^/]+/, "/s/(link)");

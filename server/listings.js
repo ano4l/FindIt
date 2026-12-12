@@ -68,7 +68,9 @@ export const searchTerms = (q) => clean(q, 100).toLowerCase().split(/[\s,]+/).fi
 export function searchLocators(rows, q) {
   const terms = searchTerms(q.q);
   const area = clean(q.area, 80), specialty = clean(q.specialty, 80), filter = clean(q.filter, 40), sort = clean(q.sort, 40);
+  const language = clean(q.language, 40).toLowerCase();
   let out = rows.filter((l) => {
+    if (language && !l.languages.some((x) => x.toLowerCase() === language)) return false;
     const hay = `${l.name} ${l.area} ${l.company} ${l.zipCodes.join(" ")} ${l.serviceAreas.join(" ")} ${l.tags.join(" ")}`.toLowerCase();
     const queryMatch = terms.every((t) => hay.includes(t));
     const areaMatch = !area || area === "All Houston areas" || l.serviceAreas.includes(area);
@@ -84,6 +86,13 @@ export function searchLocators(rows, q) {
   if (sort === "Most experienced" || sort === "experience") out = [...out].sort((a, b) => (b.years ?? -1) - (a.years ?? -1));
   if (sort === "name") out = [...out].sort((a, b) => a.name.localeCompare(b.name));
   return out;
+}
+
+// The specialties and languages that published locators actually list, for the search form's choices,
+// so a visitor is never offered one that finds nobody.
+export function locatorChoices(rows) {
+  const sorted = (values) => [...new Map(values.filter(Boolean).map((v) => [v.toLowerCase(), v])).values()].sort((a, b) => a.localeCompare(b));
+  return { specialties: sorted(rows.flatMap((l) => l.tags)), languages: sorted(rows.flatMap((l) => l.languages)) };
 }
 
 /* ---------------------------------------------------------- Properties */

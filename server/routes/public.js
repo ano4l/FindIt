@@ -3,7 +3,7 @@
 import { sendMail } from "../mailer.js";
 import { HttpError, bad, notFound, clean, emailOk } from "../http.js";
 import { emails } from "../emails.js";
-import { propertyOut, locatorOut, locatorBrief, propertyFilters, searchLocators } from "../listings.js";
+import { propertyOut, locatorOut, locatorBrief, propertyFilters, searchLocators, locatorChoices } from "../listings.js";
 import { searchListings, mapListings } from "../search.js";
 import {
   AMENITIES, AVAILABILITY, PETS, PAGE_SIZE, CONTACT_TOPICS, PROPERTY_REPORT_REASONS, LOCATOR_REPORT_REASONS,
@@ -72,7 +72,7 @@ export default function publicRoutes(app, ctx) {
   // ---------- Locator directory ----------
   app.get("/api/locators", async (req, res) => {
     const rows = (await db.all("select * from locators where status = 'published' order by featured desc, name")).map(locatorOut);
-    res.json({ locators: searchLocators(rows, req.query) });
+    res.json({ locators: searchLocators(rows, req.query), choices: locatorChoices(rows) });
   });
   app.get("/api/locators/:id", async (req, res) => {
     const r = await db.get("select * from locators where id = ? and status = 'published'", req.params.id);

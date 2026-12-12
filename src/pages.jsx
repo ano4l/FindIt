@@ -1,62 +1,64 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Bookmark, Building2, CalendarCheck, Check, ChevronDown, ClipboardList, Compass, Flag, Handshake, MapPin, Search, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, Bookmark, Building2, Check, ChevronDown, Compass, Flag, Handshake, MapPin, Search, ShieldCheck, Users } from "lucide-react";
 import { CONTACT_TOPICS, NEIGHBORHOODS } from "../shared/catalog.js";
 import { api } from "./api.js";
 import { Link, usePageTitle } from "./ui.jsx";
-import { FeaturedApartments, HomeSearch } from "./properties.jsx";
-import { LocatorCard } from "./locators.jsx";
+import { FeaturedApartments } from "./properties.jsx";
+import { LocatorCard, LocatorSearchForm } from "./locators.jsx";
 
 /* --------------------------------------------------------------- Home */
+// Most visitors come to FindIt to find an apartment locator, so the page leads with the locator search
+// and directory; the apartment catalogue follows for renters who'd rather look on their own.
 export function HomePage({ isSaved, onSave, isLocatorSaved, onSaveLocator }) {
   usePageTitle("");
-  const [locators, setLocators] = useState({ status: "loading", items: [] });
-  useEffect(() => { api.locators({}).then((r) => setLocators({ status: "ready", items: r.locators.slice(0, 3) })).catch(() => setLocators({ status: "error", items: [] })); }, []);
+  const [locators, setLocators] = useState({ status: "loading", items: [], choices: null });
+  useEffect(() => { api.locators({}).then((r) => setLocators({ status: "ready", items: r.locators.slice(0, 6), choices: r.choices || null })).catch(() => setLocators({ status: "error", items: [], choices: null })); }, []);
   return (
     <main>
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-image" /><div className="hero-overlay" />
         <div className="hero-content page-shell"><div className="hero-copy">
-          <div className="eyebrow eyebrow-light">HOUSTON RENTAL APARTMENTS · PRIVATE BETA</div>
-          <h1 id="hero-title">Find your next Houston apartment.<br /><em>Know it’s still there.</em></h1>
-          <p>Search apartments by neighborhood, ZIP, budget and move-in date. Every listing shows where its details came from and when availability was last checked.</p>
+          <div className="eyebrow eyebrow-light">HOUSTON APARTMENT LOCATORS · PRIVATE BETA</div>
+          <h1 id="hero-title">Find a Houston apartment locator.<br /><em>Local help, usually free.</em></h1>
+          <p>Tell us where you want to live. Compare locators by the neighborhoods they cover, their specialties and the languages they speak, then get in touch directly.</p>
         </div></div>
       </section>
-      <section className="search-wrap page-shell" aria-label="Search apartments"><HomeSearch /></section>
+      <section className="search-wrap page-shell" aria-label="Find a locator"><LocatorSearchForm choices={locators.choices} /></section>
       <section className="trust-band"><div className="page-shell trust-inner"><div className="trust-points">
-        <div><ShieldCheck /><span><strong>Honest availability</strong><small>See when every listing was last checked</small></span></div>
-        <div><MapPin /><span><strong>Houston, block by block</strong><small>Search neighborhoods and ZIP codes</small></span></div>
-        <div><Bookmark /><span><strong>Save your favourites</strong><small>Free account, synced to you</small></span></div>
+        <div><MapPin /><span><strong>Matched to your area</strong><small>Search by neighborhood, ZIP code and specialty</small></span></div>
+        <div><Handshake /><span><strong>Usually free to renters</strong><small>Locators are typically paid by the property</small></span></div>
+        <div><ShieldCheck /><span><strong>Clear, dated profiles</strong><small>Each shows its source and last update</small></span></div>
       </div></div></section>
 
       <section className="directory page-shell">
-        <div className="section-heading"><div><div className="eyebrow">FEATURED APARTMENTS</div><h2>Places worth a <em>closer look.</em></h2></div>
-          <Link className="text-link" href="/apartments">Browse all apartments <ArrowRight size={14} /></Link></div>
-        <FeaturedApartments isSaved={isSaved} onSave={onSave} />
-        <div className="neighborhood-links" aria-label="Browse by neighborhood">
-          <span>Browse by neighborhood:</span>
-          {NEIGHBORHOODS.map((n) => <Link key={n} className="chip" href={`/apartments?q=${encodeURIComponent(n)}`}>{n}</Link>)}
+        <div className="section-heading"><div><div className="eyebrow">MEET YOUR LOCAL EXPERTS</div><h2>Locators who know <em>Houston.</em></h2></div>
+          <Link className="text-link" href="/locators">All locators <ArrowRight size={14} /></Link></div>
+        {locators.status === "error" ? <p className="empty-state" role="alert">The locator directory is unavailable right now.</p>
+          : locators.items.length ? <div className="locator-grid">{locators.items.map((l) => <LocatorCard key={l.id} locator={l} saved={isLocatorSaved(l.id)} onSave={onSaveLocator} />)}</div>
+          : <p className="empty-state">{locators.status === "loading" ? "Loading locators…" : "No locators are listed yet."}</p>}
+        <div className="neighborhood-links" aria-label="Find a locator by neighborhood">
+          <span>Find a locator in:</span>
+          {NEIGHBORHOODS.map((n) => <Link key={n} className="chip" href={`/locators?q=${encodeURIComponent(n)}`}>{n}</Link>)}
         </div>
       </section>
 
       <section className="how-strip"><div className="page-shell">
         <div className="eyebrow">HOW FINDIT WORKS</div>
         <div className="how-grid">
-          <div><Search /><h3>Search</h3><p>Filter by area, budget, bedrooms, bathrooms, move-in date, pets and amenities.</p></div>
-          <div><CalendarCheck /><h3>Check the details</h3><p>Compare floor plans, prices, parking and pet rules — with clear labels when something isn’t known.</p></div>
-          <div><Bookmark /><h3>Save favourites</h3><p>Create a free account to keep a list of places you like.</p></div>
-          <div><Handshake /><h3>Contact directly</h3><p>Call, email or book a tour with the property, or ask a local locator for help.</p></div>
+          <div><Search /><h3>Search your area</h3><p>Enter a neighborhood, city or ZIP code, and narrow the list by specialty or language.</p></div>
+          <div><Users /><h3>Compare locators</h3><p>See the areas each one covers, their specialties, experience and typical response time.</p></div>
+          <div><Handshake /><h3>Get in touch</h3><p>Contact a locator directly, or ask us to put you in touch. They’ll line up apartments that fit.</p></div>
+          <div><Bookmark /><h3>Save favourites</h3><p>Create a free account to keep the locators and apartments you like.</p></div>
         </div>
       </div></section>
 
       <section className="directory page-shell">
-        <div className="section-heading"><div><div className="eyebrow">PREFER EXPERT HELP?</div><h2>Meet locators who know <em>Houston.</em></h2></div>
-          <Link className="text-link" href="/locators">All locators <ArrowRight size={14} /></Link></div>
-        {locators.status === "error" ? <p className="empty-state" role="alert">The locator directory is unavailable right now.</p>
-          : locators.items.length ? <div className="locator-grid">{locators.items.map((l) => <LocatorCard key={l.id} locator={l} saved={isLocatorSaved(l.id)} onSave={onSaveLocator} />)}</div>
-          : <p className="empty-state">{locators.status === "loading" ? "Loading locators…" : "No locators are listed yet."}</p>}
+        <div className="section-heading"><div><div className="eyebrow">PREFER TO LOOK ON YOUR OWN?</div><h2>Browse Houston <em>apartments.</em></h2></div>
+          <Link className="text-link" href="/apartments">Browse all apartments <ArrowRight size={14} /></Link></div>
+        <FeaturedApartments isSaved={isSaved} onSave={onSave} />
         <div className="partner-band">
-          <div><Building2 /><div><strong>Own or manage apartments?</strong><p>Get your availability in front of Houston renters.</p></div><Link className="button" href="/for-owners">For owners &amp; managers</Link></div>
           <div><Users /><div><strong>Apartment locator or realtor?</strong><p>Be found by renters in the areas you know.</p></div><Link className="button" href="/for-locators">For locators</Link></div>
+          <div><Building2 /><div><strong>Own or manage apartments?</strong><p>Get your availability in front of Houston renters.</p></div><Link className="button" href="/for-owners">For owners &amp; managers</Link></div>
         </div>
       </section>
     </main>
@@ -80,24 +82,25 @@ const Faq = ({ items }) => <div className="faq-list info-faq">{items.map(([q, a]
 
 export function HowItWorksPage() {
   return (
-    <InfoPage eyebrow="HOW IT WORKS" title="How FindIt works" intro="FindIt is a Houston apartment search built around one idea: you should know how current the information is before you rely on it.">
+    <InfoPage eyebrow="HOW IT WORKS" title="How FindIt works" intro="FindIt helps Houston renters find an apartment locator who knows the areas they’re considering, and shows the apartments those locators can help with. Every profile and listing says where its information came from and how current it is.">
       <ol className="steps-list">
-        <li><Search /><div><h2>1. Search apartments</h2><p>Search by neighborhood, city or ZIP code, then narrow results by rent, bedrooms, bathrooms, move-in date, availability, pets and amenities. Sort by price, size or how recently a listing was checked.</p></div></li>
-        <li><ClipboardList /><div><h2>2. Read the full listing</h2><p>Each listing shows floor plans, prices, amenities, parking, pet rules, current incentives and how to contact or tour. If a detail hasn’t been provided, we say so instead of guessing.</p></div></li>
-        <li><CalendarCheck /><div><h2>3. Check how fresh it is</h2><p>Every listing shows its availability status, where the information came from and when our team last checked it. Listings that haven’t been checked in {14} days are flagged.</p></div></li>
-        <li><Bookmark /><div><h2>4. Save your favourites</h2><p>Create a free account to bookmark apartments and locators and come back to them on any device.</p></div></li>
-        <li><Handshake /><div><h2>5. Contact the property — or a locator</h2><p>Call, email or book a tour directly. If you’d like help, a local apartment locator can compare options for you, usually at no cost to renters.</p></div></li>
-        <li><Flag /><div><h2>Spot something wrong?</h2><p>Use “Report a problem” on any listing or profile. Our team reviews every report and corrects or hides inaccurate information.</p></div></li>
+        <li><Search /><div><h2>1. Search for a locator</h2><p>Enter the neighborhood, city or ZIP code you’re considering. Narrow the list by specialty, such as relocation, luxury or student housing, or by the languages a locator speaks.</p></div></li>
+        <li><Users /><div><h2>2. Compare profiles</h2><p>Each profile shows the areas and ZIP codes a locator covers, their specialties, languages, experience and typical response time, with its source and when it was last updated. If a detail hasn’t been provided, we say so instead of guessing.</p></div></li>
+        <li><Handshake /><div><h2>3. Get in touch</h2><p>Call or email the locator directly, or ask our team to put you in touch. A locator compares buildings, specials and move-in dates for you, and can set up tours.</p></div></li>
+        <li><Building2 /><div><h2>4. Browse apartments too</h2><p>Prefer to look yourself? Search apartments by rent, bedrooms, move-in date, pets and amenities. Every listing shows its availability, where the information came from and when it was last checked; listings that haven’t been checked in {14} days are flagged.</p></div></li>
+        <li><Bookmark /><div><h2>5. Save your favourites</h2><p>Create a free account to keep the locators and apartments you like and come back to them on any device.</p></div></li>
+        <li><Flag /><div><h2>Spot something wrong?</h2><p>Use “Report a problem” on any profile or listing. Our team reviews every report and corrects or hides inaccurate information.</p></div></li>
       </ol>
       <h2 className="info-subhead">Questions</h2>
       <Faq items={[
-        ["Is FindIt free?", "Yes. Searching, viewing listings and saving favourites are free during the beta. Paid memberships with extra tools are planned for a later release."],
-        ["Does FindIt guarantee an apartment is available?", "No. Availability changes quickly. We show the status we were given and when it was last checked, and we flag listings that may be out of date. Always confirm with the property."],
-        ["Can I apply, sign a lease or pay rent on FindIt?", "No. FindIt helps you discover apartments and contact the right people. Applications, leases and payments are handled directly by the property."],
-        ["Which areas do you cover?", "The beta focuses on rental apartments in the Houston area, including The Heights, Montrose, Midtown, Downtown, the Galleria, the Medical Center and The Woodlands."],
-        ["What’s an apartment locator?", "A licensed professional who helps renters find apartments. Locators are typically paid by the property, so their help is usually free to you."],
+        ["What’s an apartment locator?", "A licensed professional who helps renters find apartments. Locators know which buildings have openings and current specials, and they can arrange tours for you."],
+        ["Do I pay the locator?", "Usually not. Most locators are paid a commission by the apartment community when you sign a lease. Ask the locator to confirm before you start."],
+        ["Is FindIt free?", "For renters, yes: finding a locator, browsing apartments and saving a few favourites are free. Paid memberships add tools for frequent users and professionals, such as saved searches, email alerts and shortlists."],
+        ["Does FindIt guarantee an apartment is available?", "No. Availability changes quickly. We show the status we were given and when it was last checked, and we flag listings that may be out of date. Always confirm with the property or your locator."],
+        ["Can I apply, sign a lease or pay rent on FindIt?", "No. FindIt helps you find a locator and discover apartments. Applications, leases and payments are handled directly by the property."],
+        ["Which areas do you cover?", "Houston and nearby cities, including The Heights, Montrose, Midtown, Downtown, the Galleria, the Medical Center, The Woodlands, Katy and Sugar Land."],
       ]} />
-      <p><Link className="button button-dark" href="/apartments">Search apartments <ArrowRight size={15} /></Link></p>
+      <p><Link className="button button-dark" href="/locators">Find a locator <ArrowRight size={15} /></Link></p>
     </InfoPage>
   );
 }
@@ -130,7 +133,7 @@ export function ForOwnersPage() {
 
 export function ForLocatorsPage() {
   return (
-    <InfoPage eyebrow="FOR LOCATORS & REALTORS" title="Be found by renters in the areas you know" intro="FindIt connects Houston renters with apartment locators and realtors. Your profile appears in the locator directory and on apartment listings in the areas you cover.">
+    <InfoPage eyebrow="FOR LOCATORS & REALTORS" title="Be found by renters in the areas you know" intro="Finding a locator is the main reason renters come to FindIt. Your profile appears in the directory, in searches for the areas, specialties and languages you cover, and on the apartments you work with.">
       <div className="info-columns">
         <section><h2>Your profile includes</h2><ul className="check-points">
           <li><Check size={15} /> Service areas, ZIP codes and specialties</li>
@@ -147,7 +150,10 @@ export function ForLocatorsPage() {
 }
 
 export function ContactPage({ search }) {
-  const initialTopic = new URLSearchParams(search).get("topic");
+  const query = new URLSearchParams(search);
+  const initialTopic = query.get("topic");
+  // From "Ask FindIt to put you in touch" on a locator profile: the message starts with who it's about.
+  const aboutLocator = (query.get("locator") || "").trim().slice(0, 80);
   const [state, setState] = useState({ busy: false, error: "", message: "" });
   async function submit(e) {
     e.preventDefault();
@@ -158,12 +164,12 @@ export function ContactPage({ search }) {
     catch (error) { setState({ busy: false, error: error.message, message: "" }); }
   }
   return (
-    <InfoPage eyebrow="CONTACT" title="Contact FindIt" intro="Questions about your account, a listing, or getting your property or locator profile on FindIt? Send our team a message. To correct a specific listing, you can also use “Report a problem” on that page.">
+    <InfoPage eyebrow="CONTACT" title="Contact FindIt" intro="Want help finding a locator, or have a question about your account, a listing, or getting your property or locator profile on FindIt? Send our team a message. To correct a specific listing, you can also use “Report a problem” on that page.">
       <form className="contact-form" onSubmit={submit}>
         <label>Your name<input name="name" autoComplete="name" minLength="2" maxLength="80" required /></label>
         <label>Email address<input name="email" type="email" autoComplete="email" maxLength="320" required /></label>
         <label>Topic<select name="topic" defaultValue={CONTACT_TOPICS.includes(initialTopic) ? initialTopic : CONTACT_TOPICS[0]}>{CONTACT_TOPICS.map((t) => <option key={t}>{t}</option>)}</select></label>
-        <label>How can we help?<textarea name="message" rows="5" minLength="10" maxLength="2000" required /></label>
+        <label>How can we help?<textarea name="message" rows="5" minLength="10" maxLength="2000" required defaultValue={aboutLocator ? `I’d like to get in touch with ${aboutLocator} about finding an apartment. ` : ""} /></label>
         {state.error && <p className="form-error" role="alert">{state.error}</p>}
         {state.message && <p className="form-ok" role="status">{state.message}</p>}
         <button className="button button-dark" disabled={state.busy} aria-busy={state.busy}>{state.busy ? "Sending…" : "Send message"} <ArrowRight size={15} /></button>

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BedDouble, Bath, Car, Check, ChevronLeft, ChevronRight, CloudOff, ExternalLink, Gift, Mail,
-  List, Map as MapIcon, MapPin, PawPrint, Phone, Ruler, Search, SlidersHorizontal, X, CalendarDays, Globe,
+  List, Map as MapIcon, MapPin, PawPrint, Phone, Ruler, SlidersHorizontal, X, CalendarDays, Globe,
 } from "lucide-react";
 import { AMENITIES, AVAILABILITY, PETS, PROPERTY_REPORT_REASONS, NEIGHBORHOODS, bedsLabel, isStaff, money } from "../shared/catalog.js";
 import { api, formatDate, formatDay, daysAgo, withQuery } from "./api.js";
@@ -47,30 +47,6 @@ export function PropertyCard({ property: p, saved, onSave, extra = null }) {
 }
 
 /* ------------------------------------------------------- Hero search */
-export function HomeSearch() {
-  const [q, setQ] = useState(""); const [beds, setBeds] = useState(""); const [maxRent, setMaxRent] = useState("");
-  return (
-    <form className="search-panel prop-search-panel" role="search" onSubmit={(e) => {
-      e.preventDefault();
-      const p = new URLSearchParams();
-      if (q.trim()) p.set("q", q.trim()); if (beds) p.set("beds", beds); if (maxRent) p.set("maxRent", maxRent);
-      go(withQuery("/apartments", p));
-    }}>
-      <label className="search-field location-field"><span className="field-label">Neighborhood, city or ZIP</span>
-        <span className="input-wrap"><MapPin size={17} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Montrose, Houston or 77008" list="neighborhood-list" /></span>
-      </label>
-      <datalist id="neighborhood-list">{NEIGHBORHOODS.map((n) => <option key={n} value={n} />)}</datalist>
-      <label className="search-field"><span className="field-label">Bedrooms</span>
-        <span className="select-wrap"><select value={beds} onChange={(e) => setBeds(e.target.value)}>{BEDS.map(([v, l]) => <option key={v} value={v}>{v === "" ? "Any bedrooms" : v === "0" ? "Studio" : `${l} bedroom${v === "1" ? "" : "s"}`}</option>)}</select></span>
-      </label>
-      <label className="search-field"><span className="field-label">Max rent</span>
-        <span className="select-wrap"><select value={maxRent} onChange={(e) => setMaxRent(e.target.value)}><option value="">No max</option>{MAX_RENT.map((n) => <option key={n} value={n}>{money(n)}</option>)}</select></span>
-      </label>
-      <button className="button button-dark search-button" type="submit"><Search size={17} /> Search apartments</button>
-    </form>
-  );
-}
-
 /* ----------------------------------------------------------- Results */
 function Filters({ params, set, onClose }) {
   const [q, setQ] = useState(params.get("q") || "");
@@ -180,6 +156,7 @@ export function ApartmentsPage({ search, isSaved, onSave, saveSearch = null, car
         <div>
           <div className="eyebrow">HOUSTON RENTAL APARTMENTS</div>
           <h1>{q ? <>Apartments in <em>{q}</em></> : "Find your next apartment"}</h1>
+          <p className="results-help">Rather have a local expert do the looking? <Link className="text-link" href={q ? `/locators?q=${encodeURIComponent(q)}` : "/locators"}>Find a locator{q ? ` for ${q}` : ""} <ArrowRight size={13} /></Link></p>
         </div>
         <button className="button filters-toggle" onClick={() => setFiltersOpen(true)}><SlidersHorizontal size={15} /> Filters{chips.length ? ` (${chips.length})` : ""}</button>
       </div>
@@ -438,6 +415,13 @@ export function PropertyPage({ id, isSaved, onSave, user, shortlistButton = null
               </div>
               <p>Works with renters in {locator.serviceAreas.slice(0, 3).join(", ") || "Houston"}. Locators can help you compare options at no cost to you.</p>
               <Link className="text-link" href={`/locators/${encodeURIComponent(locator.id)}`}>View locator profile <ArrowRight size={13} /></Link>
+            </div>
+          )}
+          {!locator && !state.preview && (
+            <div className="locator-mini">
+              <span className="eyebrow">PREFER EXPERT HELP?</span>
+              <p>A local apartment locator can compare this and similar places for you, usually at no cost to you.</p>
+              <Link className="text-link" href={`/locators?q=${encodeURIComponent(p.neighborhood || p.city || "Houston")}`}>Find a locator for {p.neighborhood || p.city || "Houston"} <ArrowRight size={13} /></Link>
             </div>
           )}
         </aside>

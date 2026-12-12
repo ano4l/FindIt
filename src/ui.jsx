@@ -44,7 +44,7 @@ export function Link({ href, children, onClick, ...props }) {
   );
 }
 export function usePageTitle(title) {
-  useEffect(() => { document.title = title ? `${title} · FindIt HTX` : "FindIt HTX · Houston apartments and locators"; }, [title]);
+  useEffect(() => { document.title = title ? `${title} · FindIt HTX` : "FindIt HTX · Find a Houston apartment locator"; }, [title]);
 }
 // Small wrapper so private browsing or blocked storage never breaks a page.
 export const session = {
@@ -53,7 +53,8 @@ export const session = {
 };
 
 /* ------------------------------------------------------------- Layout */
-const NAV = [["Apartments", "/apartments"], ["Locators", "/locators"], ["How it works", "/how-it-works"], ["For owners", "/for-owners"], ["Pricing", "/pricing"], ["Contact", "/contact"]];
+// Finding a locator is what most visitors come for, so it leads; owners and managers are in the footer.
+const NAV = [["Find a locator", "/locators"], ["Apartments", "/apartments"], ["How it works", "/how-it-works"], ["For locators", "/for-locators"], ["Pricing", "/pricing"], ["Contact", "/contact"]];
 
 function Header({ user, count, signOut, route }) {
   const [open, setOpen] = useState(false);
@@ -113,11 +114,11 @@ function Footer({ user, provider = null }) {
       <div className="page-shell footer-main">
         <div className="footer-brand-col">
           <Link className="brand brand-light" href="/"><span className="brand-mark"><House size={21} /></span><span>FINDIT<span className="brand-period">.</span></span><span className="brand-city">HTX</span></Link>
-          <p>Houston apartments and the local experts who know them. Private beta.</p>
+          <p>Houston apartment locators, and the apartments they can help you find. Private beta.</p>
           <span className="footer-location"><MapPin size={14} /> Houston, Texas</span>
         </div>
-        <div className="footer-column"><strong>EXPLORE</strong><Link href="/apartments">Apartments</Link><Link href="/locators">Locators</Link><Link href="/how-it-works">How it works</Link><Link href="/pricing">Pricing</Link></div>
-        <div className="footer-column"><strong>PARTNERS</strong><Link href="/for-owners">Owners &amp; managers</Link><Link href="/for-locators">Locators &amp; realtors</Link><Link href="/contact">Contact</Link></div>
+        <div className="footer-column"><strong>EXPLORE</strong><Link href="/locators">Find a locator</Link><Link href="/apartments">Apartments</Link><Link href="/how-it-works">How it works</Link><Link href="/pricing">Pricing</Link></div>
+        <div className="footer-column"><strong>PARTNERS</strong><Link href="/for-locators">Locators &amp; realtors</Link><Link href="/for-owners">Owners &amp; managers</Link><Link href="/contact">Contact</Link></div>
         <div className="footer-column"><strong>ACCOUNT</strong>{user ? <>{isStaff(user.role) && <Link href="/staff">Staff console</Link>}{provider && <Link href="/provider">Provider portal</Link>}<Link href="/account">My account</Link></> : <><Link href="/signin">Log in</Link><Link href="/signup">Join FindIt</Link></>}<Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
       </div>
       <div className="page-shell footer-bottom"><span>© 2026 FindIt HTX</span><span>Listing details come from properties and partners. Always confirm with the property before you sign. <Link href="/terms#fair-housing">Equal Housing Opportunity</Link>.</span></div>
